@@ -9,6 +9,7 @@ import (
 	"github.com/jappoman/netrise/internal/mathx"
 	"github.com/jappoman/netrise/internal/save"
 	"github.com/jappoman/netrise/internal/sim"
+	"image/color"
 	"os"
 	"path/filepath"
 	"strings"
@@ -421,46 +422,46 @@ func (m Model) View() tea.View {
 		return m.terminalView(m.compactView())
 	}
 	if m.screen == "targets" {
-		return m.terminalView(m.windowView("TARGETS // SELECT OPERATION", m.targetsView()))
+		return m.terminalView(m.overlayPanel("TARGETS // SELECT OPERATION", m.targetsView()))
 	}
 	if m.screen == "preflight" {
-		return m.terminalView(m.windowView("PREFLIGHT // REVIEW RISK", m.preflightView()))
+		return m.terminalView(m.overlayPanel("PREFLIGHT // REVIEW RISK", m.preflightView()))
 	}
 	if m.screen == "result" {
-		return m.terminalView(m.windowView("RESULT // OPERATION COMPLETE", m.resultView()))
+		return m.terminalView(m.overlayPanel("RESULT // OPERATION COMPLETE", m.resultView()))
 	}
 	if m.screen == "research" {
-		return m.terminalView(m.windowView("RESEARCH // NEXT CAPABILITY", m.researchView()))
+		return m.terminalView(m.overlayPanel("RESEARCH // NEXT CAPABILITY", m.researchView()))
 	}
 	if m.screen == "upgrades" {
-		return m.terminalView(m.windowView("UPGRADES // SPEND CREDITS", m.upgradesView()))
+		return m.terminalView(m.overlayPanel("UPGRADES // SPEND CREDITS", m.upgradesView()))
 	}
 	if m.screen == "automation" {
 		if m.state.Faction == game.Corporation {
-			return m.terminalView(m.windowView("CORPORATION POLICIES", m.corpMaintenanceView()))
+			return m.terminalView(m.overlayPanel("CORPORATION POLICIES", m.corpMaintenanceView()))
 		}
-		return m.terminalView(m.windowView("AUTOMATION // SET BUDGET", m.automationView()))
+		return m.terminalView(m.overlayPanel("AUTOMATION // SET BUDGET", m.automationView()))
 	}
 	if m.screen == "corp-report" {
-		return m.terminalView(m.windowView("CORPORATION REPORT", m.corpReportView()))
+		return m.terminalView(m.overlayPanel("CORPORATION REPORT", m.corpReportView()))
 	}
 	if m.screen == "archive" {
-		return m.terminalView(m.windowView("ARCHIVE // RECENT EVENTS", m.archiveView()))
+		return m.terminalView(m.overlayPanel("ARCHIVE // RECENT EVENTS", m.archiveView()))
 	}
 	if m.screen == "settings" {
-		return m.terminalView(m.windowView("SETTINGS // DISPLAY", m.settingsView()))
+		return m.terminalView(m.overlayPanel("SETTINGS // DISPLAY", m.settingsView()))
 	}
 	if m.screen == "prestige" {
-		return m.terminalView(m.windowView("IDENTITY BURN // RESET", m.prestigeView()))
+		return m.terminalView(m.overlayPanel("IDENTITY BURN // RESET", m.prestigeView()))
 	}
 	if m.screen == "restructure" {
-		return m.terminalView(m.windowView("RESTRUCTURE // RESET", m.restructureView()))
+		return m.terminalView(m.overlayPanel("RESTRUCTURE // RESET", m.restructureView()))
 	}
 	if m.screen == "help" {
-		return m.terminalView(m.windowView("HELP // CONTROLS", m.helpView()))
+		return m.terminalView(m.overlayPanel("HELP // CONTROLS", m.helpView()))
 	}
 	if m.screen == "tutorial" {
-		return m.terminalView(m.windowView("PROGRESSION GUIDE", m.tutorialView()))
+		return m.terminalView(m.overlayPanel("PROGRESSION GUIDE", m.tutorialView()))
 	}
 	if m.state.Faction == game.Corporation {
 		return m.terminalView(m.corpOverviewView())
@@ -477,9 +478,9 @@ func terminalView(content string, widths ...int) tea.View {
 }
 
 func (m Model) terminalView(content string) tea.View {
-	width := 76
-	if m.width > 0 && m.width < width {
-		width = m.width
+	width := m.width
+	if width <= 0 {
+		width = 76
 	}
 	height := m.height
 	if height <= 0 {
@@ -499,16 +500,24 @@ func renderTerminalView(content string, width, height int) tea.View {
 	}
 	content = wrapTerminalContent(content, width)
 	content = strings.TrimRight(content, "\n")
+	lines := strings.Split(content, "\n")
+	for i, line := range lines {
+		if padding := width - lipgloss.Width(line); padding > 0 {
+			lines[i] = line + strings.Repeat(" ", padding)
+		}
+	}
 	if height > 0 {
-		lines := strings.Split(content, "\n")
 		for len(lines) < height {
 			lines = append(lines, "")
 		}
+		content = strings.Join(lines, "\n")
+	} else {
 		content = strings.Join(lines, "\n")
 	}
 	view := tea.NewView(content)
 	view.AltScreen = true
 	view.MouseMode = tea.MouseModeCellMotion
+	view.BackgroundColor = color.RGBA{R: 8, G: 12, B: 20, A: 255}
 	return view
 }
 
@@ -573,6 +582,59 @@ func (m Model) windowView(title, body string) string {
 		out.WriteString("+")
 	}
 	return out.String()
+}
+
+// overlayPanel keeps the overview alive underneath secondary work. This is
+// the interaction model used by mature terminal tools: a focused window is
+// opened in-place, rather than turning into a second text menu.
+func (m Model) overlayPanel(title, body string) string {
+	panel := m.windowView(title, body)
+	if m.compact() {
+		return panel
+	}
+	width := m.width
+	if width <= 0 {
+		width = 76
+	}
+	base := m.runnerOverviewView()
+	if m.state.Faction == game.Corporation {
+		base = m.corpOverviewView()
+	}
+	base = wrapTerminalContent(base, width)
+	baseLines := strings.Split(strings.TrimRight(base, "\n"), "\n")
+	panelLines := strings.Split(strings.TrimRight(panel, "\n"), "\n")
+	panelWidth := 76
+	if width < panelWidth {
+		panelWidth = width
+	}
+	x := (width - panelWidth) / 2
+	if x < 0 {
+		x = 0
+	}
+	for len(baseLines) < len(panelLines) {
+		baseLines = append(baseLines, "")
+	}
+	for y, panelLine := range panelLines {
+		if y >= len(baseLines) {
+			break
+		}
+		under := stripANSI(baseLines[y])
+		if padding := width - len([]rune(under)); padding > 0 {
+			under += strings.Repeat(" ", padding)
+		}
+		front := stripANSI(panelLine)
+		if len([]rune(front)) > panelWidth {
+			front = string([]rune(front)[:panelWidth])
+		}
+		underRunes := []rune(under)
+		frontRunes := []rune(front)
+		for len(underRunes) < width {
+			underRunes = append(underRunes, ' ')
+		}
+		copy(underRunes[x:], frontRunes)
+		baseLines[y] = string(underRunes)
+	}
+	return strings.Join(baseLines, "\n")
 }
 
 // mouseKey makes the visible action rail and list controls genuine controls,
