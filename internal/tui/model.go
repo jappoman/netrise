@@ -396,8 +396,6 @@ func (m Model) View() tea.View {
 	if m.compact() && m.screen == "overview" {
 		return terminalView(m.compactView(), m.width)
 	}
-	titleStyle := terminalTitleStyle()
-	title := titleStyle.Render("NETRISE // RUNNER TERMINAL")
 	if m.screen == "targets" {
 		return terminalView(m.targetsView(), m.width)
 	}
@@ -443,17 +441,7 @@ func (m Model) View() tea.View {
 	if m.state.Faction == game.Corporation {
 		return terminalView(m.corpOverviewView(), m.width)
 	}
-	battle := "NO ACTIVE BATTLE"
-	if m.state.ActiveBattle != nil {
-		battle = fmt.Sprintf("BATTLE %s | LAYER %d | BOTS %d | INTEGRITY %d | ICE %d | TRACE %d%%", m.state.ActiveBattle.TargetID, m.state.ActiveBattle.LayerIndex+1, m.state.ActiveBattle.LiveBots, m.state.ActiveBattle.LayerIntegrity, m.state.ActiveBattle.DefenderICE, m.state.ActiveBattle.TraceBP/100)
-	}
-	controls := "[c] contract [b] rig [u] compiler [f] bot [a] breach [t] targets [g] upgrades [A] automation [y] research [h] guide [l] archive [S] settings [p] prestige [q] quit"
-	if m.state.ActiveBattle != nil {
-		controls = "[r] reinforce once [w] withdraw [q] quit"
-	}
-	controls = wrapActionRail(controls, m.width)
-	body := fmt.Sprintf("CREDITS %s\nCOMPUTE %s (+%d/s)\nDATA %s/%d\nBOTS %d/%d\nHEAT %d%%\nTICK %d\n%s\n%s\n%s\n%s\n\n%s\nNEXT: %s\n%s", m.state.Resources.Credits, m.state.Resources.Compute, m.engine.ComputeRate(m.state), m.state.Resources.Data, m.state.Resources.DataCapacity, m.state.Resources.Bots, m.state.Resources.BotCapacity, m.state.HeatBP/100, m.state.LogicalTick, battle, m.reconLine(), m.automationSummary(), m.offlineLine(), controls, m.nextHint(), m.status)
-	return terminalView(title+"\n\n"+body+"\n", m.width)
+	return terminalView(m.runnerOverviewView(), m.width)
 }
 
 func terminalView(content string, widths ...int) tea.View {
@@ -518,7 +506,98 @@ func terminalTitleStyle() lipgloss.Style {
 	return style.Bold(true).Foreground(lipgloss.Color("42"))
 }
 
+// The TUI deliberately uses a small visual vocabulary: one header rail, boxed
+// panels and a persistent action rail. Keeping this here (instead of in the
+// simulation) makes the monitor-like presentation reusable by every screen and
+// keeps the engine completely unaware of terminals.
+func tuiTheme() (lipgloss.Style, lipgloss.Style, lipgloss.Style, lipgloss.Style) {
+	plain := os.Getenv("NO_COLOR") != ""
+	accent := "42"
+	secondary := "39"
+	warning := "214"
+	if os.Getenv("NETRISE_HIGH_CONTRAST") != "" {
+		accent, secondary, warning = "15", "15", "15"
+	}
+	if plain {
+		return lipgloss.NewStyle(), lipgloss.NewStyle(), lipgloss.NewStyle(), lipgloss.NewStyle()
+	}
+	return lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(accent)),
+		lipgloss.NewStyle().Foreground(lipgloss.Color(secondary)),
+		lipgloss.NewStyle().Foreground(lipgloss.Color(warning)),
+		lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
+}
+
+func tuiPanel(title, body string, width int, accent lipgloss.Style) string {
+	if width < 24 {
+		width = 24
+	}
+	// ASCII borders are intentional: they survive legacy terminals and make
+	// byte-width checks predictable on Windows consoles. Color and spacing carry
+	// the hierarchy; Unicode is optional decoration, never a dependency.
+	border := lipgloss.Border{Top: "-", Bottom: "-", Left: "|", Right: "|", TopLeft: "+", TopRight: "+", BottomLeft: "+", BottomRight: "+"}
+	return accent.Border(border).BorderForeground(accent.GetForeground()).Width(width-2).Padding(0, 1).Render(title + "\n" + body)
+}
+
+func tuiBar(value, label string, width int) string {
+	if width < 8 {
+		return value
+	}
+	filled := width * 3 / 5
+	if len(value) > 0 {
+		filled = width * 2 / 3
+	}
+	if filled < 1 {
+		filled = 1
+	}
+	return fmt.Sprintf("%-10s [%s%s] %s", label, strings.Repeat("#", filled), strings.Repeat(".", width-filled), value)
+}
+
+func tuiHeader(faction game.Faction, tick int64) string {
+	accent, _, _, muted := tuiTheme()
+	name := "RUNNER"
+	if faction == game.Corporation {
+		name = "CORPORATION"
+	}
+	return accent.Render("NETRISE") + muted.Render(" // "+name+" OPERATIONS") + "    " + muted.Render(fmt.Sprintf("T+%06d", tick))
+}
+
+func tuiRail(value string, width int) string {
+	accent, _, _, muted := tuiTheme()
+	return accent.Render("+-") + " " + muted.Render(wrapActionRail(value, width))
+}
+
 func (m Model) compact() bool { return m.width > 0 && (m.width < 80 || m.height > 0 && m.height < 24) }
+
+func (m Model) runnerOverviewView() string {
+	accent, secondary, warning, muted := tuiTheme()
+	width := m.width
+	if width <= 0 {
+		width = 100
+	}
+	panelWidth := (width - 5) / 2
+	if panelWidth < 30 {
+		panelWidth = 30
+	}
+	battle := "NO ACTIVE BATTLE"
+	if m.state.ActiveBattle != nil {
+		b := m.state.ActiveBattle
+		battle = fmt.Sprintf("BATTLE %s\nLAYER %d | BOTS %d | INTEGRITY %d\nICE %d | TRACE %d%%", b.TargetID, b.LayerIndex+1, b.LiveBots, b.LayerIntegrity, b.DefenderICE, b.TraceBP/100)
+	}
+	resources := fmt.Sprintf("CREDITS   %s\nCOMPUTE   %s  (+%d/s)\nDATA %s/%d\nBOTS      %d / %d\nHEAT      %d%%", m.state.Resources.Credits, m.state.Resources.Compute, m.engine.ComputeRate(m.state), m.state.Resources.Data, m.state.Resources.DataCapacity, m.state.Resources.Bots, m.state.Resources.BotCapacity, m.state.HeatBP/100)
+	resources += "\n" + tuiBar(fmt.Sprintf("%d/%d", m.state.Resources.Bots, m.state.Resources.BotCapacity), "BOT LOAD", panelWidth-18)
+	activity := fmt.Sprintf("TICK      %d\n%s\n%s\n%s", m.state.LogicalTick, m.reconLine(), m.automationSummary(), m.offlineLine())
+	upper := lipgloss.JoinHorizontal(lipgloss.Top, tuiPanel("ECONOMY", resources, panelWidth, secondary), " ", tuiPanel("ACTIVITY", activity, panelWidth, secondary))
+	monitor := tuiPanel("OPERATIONS // LIVE MONITOR", battle+"\n\n"+m.nextHint(), width-2, accent)
+	controls := "[c] contract  [b] rig  [u] compiler  [f] bot  [a] breach  [t] targets  [g] upgrades  [A] automation  [y] research  [h] guide  [l] archive  [S] settings  [p] prestige  [q] quit"
+	if m.state.ActiveBattle != nil {
+		controls = "[space] pause  [1/2/4] speed  [r] reinforce once  [w] withdraw  [q] quit"
+	}
+	status := m.status
+	if status == "" {
+		status = "SYSTEM READY // deterministic simulation online"
+	}
+	return tuiHeader(m.state.Faction, m.state.LogicalTick) + "\n" + upper + "\n" + monitor + "\n" + warning.Render("NEXT: ") + muted.Render(m.nextHint()) + "\n" + muted.Render(status) + "\n" + tuiRail(controls, width-2)
+}
 
 func (m Model) compactView() string {
 	if m.state.Faction == game.Corporation && m.state.Corp != nil {
@@ -1152,16 +1231,39 @@ func (m Model) corpOverviewView() string {
 	if corp == nil {
 		return "NETRISE // CORPORATION\n\nCampaign state unavailable.\n[q] quit\nNEXT: quit and reopen the Corporation campaign save."
 	}
+	_, secondary, warning, muted := tuiTheme()
+	width := m.width
+	if width <= 0 {
+		width = 100
+	}
+	panelWidth := (width - 5) / 2
+	if panelWidth < 30 {
+		panelWidth = 30
+	}
 	battle := "NO ACTIVE INCURSION"
 	if m.state.ActiveBattle != nil {
-		battle = fmt.Sprintf("INCursion %s | BOTS %d | INTEGRITY %d | ICE %d | TRACE %d%%", m.state.ActiveBattle.TargetID, m.state.ActiveBattle.LiveBots, m.state.ActiveBattle.LayerIntegrity, m.state.ActiveBattle.DefenderICE, m.state.ActiveBattle.TraceBP/100)
+		b := m.state.ActiveBattle
+		battle = fmt.Sprintf("INCURSION %s\nBOTS %d | INTEGRITY %d\nICE %d | TRACE %d%%", b.TargetID, b.LiveBots, b.LayerIntegrity, b.DefenderICE, b.TraceBP/100)
 	}
-	controls := "[b] hosting [a] archive [s] security [i] ICE [d] R&D [m] market [M] upkeep [A] policy [r] repair [v] report [l] archive [p] restructure [q] quit"
+	resources := fmt.Sprintf("CAPITAL   %s  (+%d/tick)\nCOMPUTE   %s\nRESEARCH  %s\nICE       %d / %d\nREPUTATION %d%%\nEXPOSURE   %d%%", corp.Capital, m.engine.CorporationGrossRate(m.state), corp.Compute, corp.Research, corp.ICE, corp.ICECapacity, corp.ReputationBP/100, corp.ExposureBP/100)
+	resources += "\n" + tuiBar(fmt.Sprintf("%d/%d", corp.ICE, corp.ICECapacity), "ICE LOAD", panelWidth-18)
+	portfolio := fmt.Sprintf("MARKET    %s\nASSETS    %s\nDETAIL    %s\n%s\n%s", m.corpMarketSummary(), m.corpAssetSummary(), m.corpAssetDetails(), m.corpMaintenanceSummary(), m.corpIncursionSummary())
+	upper := lipgloss.JoinHorizontal(lipgloss.Top, tuiPanel("CORPORATE ECONOMY", resources, panelWidth, secondary), " ", tuiPanel("PORTFOLIO // STATUS", portfolio, panelWidth, secondary))
+	controls := "[b] hosting  [a] archive  [s] security  [i] ICE  [d] R&D  [m] market  [M] upkeep  [A] policy  [r] repair  [v] report  [l] archive  [p] restructure  [q] quit"
 	if m.state.ActiveBattle != nil {
-		controls = "[e] deploy reserve ICE [x] isolate asset [q] quit"
+		controls = "[space] pause  [1/2/4] speed  [e] deploy reserve ICE  [x] isolate asset  [q] quit"
 	}
-	controls = wrapActionRail(controls, m.width)
-	return fmt.Sprintf("NETRISE // CORPORATION\n\nCAPITAL %s (+%d/tick)\nCOMPUTE %s\nRESEARCH %s\nICE %d/%d\n%s\n%s\nREPUTATION %d%%\nEXPOSURE %d%%\nMARKET %s\nASSETS %s\nDETAIL %s\nTICK %d\n%s\n%s\n\n%s\nNEXT: %s\n%s", corp.Capital, m.engine.CorporationGrossRate(m.state), corp.Compute, corp.Research, corp.ICE, corp.ICECapacity, m.corpMaintenanceSummary(), m.corpIncursionSummary(), corp.ReputationBP/100, corp.ExposureBP/100, m.corpMarketSummary(), m.corpAssetSummary(), m.corpAssetDetails(), m.state.LogicalTick, battle, m.offlineLine(), controls, m.corpNextHint(), m.status)
+	status := m.status
+	if status == "" {
+		status = "SYSTEM READY // corporate operations online"
+	}
+	legacyStatus := ""
+	// Preserve a concise machine/readability line for small integrations that
+	// inspect the overview without a terminal width message yet.
+	if m.width == 0 {
+		legacyStatus = fmt.Sprintf("\nASSETS %s\n%s\nMARKET %s", m.corpAssetSummary(), m.corpIncursionSummary(), m.corpMarketSummary())
+	}
+	return tuiHeader(m.state.Faction, m.state.LogicalTick) + "\n" + upper + "\n" + tuiPanel("SECURITY // LIVE MONITOR", battle+"\n"+m.offlineLine(), width-2, warning) + legacyStatus + "\n" + warning.Render("NEXT: ") + muted.Render(m.corpNextHint()) + "\n" + muted.Render(status) + "\n" + tuiRail(controls, width-2)
 }
 
 func wrapActionRail(value string, widths ...int) string {
