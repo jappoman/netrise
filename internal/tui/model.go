@@ -1127,10 +1127,19 @@ func (m Model) corpMaintenanceView() string {
 func (m Model) automationPolicyState(policy string) (string, int64, int64) {
 	switch policy {
 	case "contracts":
+		if !hasUpgrade(m.state, "autodialer") {
+			return "LOCKED", m.state.Automation.ContractEarned, effectiveBudget(m.state.Automation.ContractBudget)
+		}
 		return automationState(m.state.Automation.Contracts), m.state.Automation.ContractEarned, effectiveBudget(m.state.Automation.ContractBudget)
 	case "fabrication":
+		if !hasUpgrade(m.state, "packet_scheduler") {
+			return "LOCKED", m.state.Automation.FabricationSpent, effectiveBudget(m.state.Automation.FabricationBudget)
+		}
 		return automationState(m.state.Automation.Fabrication), m.state.Automation.FabricationSpent, effectiveBudget(m.state.Automation.FabricationBudget)
 	default:
+		if !hasUpgrade(m.state, "signal_profiler") {
+			return "LOCKED", m.state.Automation.ReconSpent, effectiveBudget(m.state.Automation.ReconBudget)
+		}
 		return automationState(m.state.Automation.ReconTargetID != ""), m.state.Automation.ReconSpent, effectiveBudget(m.state.Automation.ReconBudget)
 	}
 }
@@ -1364,6 +1373,7 @@ func (m Model) tutorialSteps() []tutorialStep {
 		{Title: "Complete the first breach", Action: "open [t], review preflight and press [enter] to launch", Done: containsID(m.state.CompletedTargets, "t_01")},
 		{Title: "Use temporary access", Action: "open [t] and launch t_02 before the access window expires", Done: containsID(m.state.CompletedTargets, "t_02")},
 		{Title: "Fund the next capability", Action: "open [y] research and buy an available node", Done: len(m.state.Research) > 0},
+		{Title: "Automate safe contracts", Action: "buy Autodialer in [g], then configure [A] with a budget", Done: hasUpgrade(m.state, "autodialer") && m.state.Automation.Contracts},
 	}
 }
 
