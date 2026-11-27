@@ -421,46 +421,46 @@ func (m Model) View() tea.View {
 		return terminalView(m.compactView(), m.width)
 	}
 	if m.screen == "targets" {
-		return terminalView(m.targetsView(), m.width)
+		return terminalView(m.windowView("TARGETS // SELECT OPERATION", m.targetsView()), m.width)
 	}
 	if m.screen == "preflight" {
-		return terminalView(m.preflightView(), m.width)
+		return terminalView(m.windowView("PREFLIGHT // REVIEW RISK", m.preflightView()), m.width)
 	}
 	if m.screen == "result" {
-		return terminalView(m.resultView(), m.width)
+		return terminalView(m.windowView("RESULT // OPERATION COMPLETE", m.resultView()), m.width)
 	}
 	if m.screen == "research" {
-		return terminalView(m.researchView(), m.width)
+		return terminalView(m.windowView("RESEARCH // NEXT CAPABILITY", m.researchView()), m.width)
 	}
 	if m.screen == "upgrades" {
-		return terminalView(m.upgradesView(), m.width)
+		return terminalView(m.windowView("UPGRADES // SPEND CREDITS", m.upgradesView()), m.width)
 	}
 	if m.screen == "automation" {
 		if m.state.Faction == game.Corporation {
-			return terminalView(m.corpMaintenanceView(), m.width)
+			return terminalView(m.windowView("CORPORATION POLICIES", m.corpMaintenanceView()), m.width)
 		}
-		return terminalView(m.automationView(), m.width)
+		return terminalView(m.windowView("AUTOMATION // SET BUDGET", m.automationView()), m.width)
 	}
 	if m.screen == "corp-report" {
-		return terminalView(m.corpReportView(), m.width)
+		return terminalView(m.windowView("CORPORATION REPORT", m.corpReportView()), m.width)
 	}
 	if m.screen == "archive" {
-		return terminalView(m.archiveView(), m.width)
+		return terminalView(m.windowView("ARCHIVE // RECENT EVENTS", m.archiveView()), m.width)
 	}
 	if m.screen == "settings" {
-		return terminalView(m.settingsView(), m.width)
+		return terminalView(m.windowView("SETTINGS // DISPLAY", m.settingsView()), m.width)
 	}
 	if m.screen == "prestige" {
-		return terminalView(m.prestigeView(), m.width)
+		return terminalView(m.windowView("IDENTITY BURN // RESET", m.prestigeView()), m.width)
 	}
 	if m.screen == "restructure" {
-		return terminalView(m.restructureView(), m.width)
+		return terminalView(m.windowView("RESTRUCTURE // RESET", m.restructureView()), m.width)
 	}
 	if m.screen == "help" {
-		return terminalView(m.helpView(), m.width)
+		return terminalView(m.windowView("HELP // CONTROLS", m.helpView()), m.width)
 	}
 	if m.screen == "tutorial" {
-		return terminalView(m.tutorialView(), m.width)
+		return terminalView(m.windowView("PROGRESSION GUIDE", m.tutorialView()), m.width)
 	}
 	if m.state.Faction == game.Corporation {
 		return terminalView(m.corpOverviewView(), m.width)
@@ -486,6 +486,51 @@ func terminalView(content string, widths ...int) tea.View {
 	view.AltScreen = true
 	view.MouseMode = tea.MouseModeCellMotion
 	return view
+}
+
+// windowView keeps secondary screens inside the same terminal shell. It is a
+// deliberately plain ASCII window: the title bar, left/right frame and bottom
+// escape hint make it obvious that this is an in-place panel, not a new mode.
+func (m Model) windowView(title, body string) string {
+	width := 76
+	if m.width > 0 && m.width < width {
+		width = m.width
+	}
+	inner := width - 4
+	if inner < 24 {
+		inner = 24
+	}
+	// The old renderer already supplies the semantic NETRISE title. Move that
+	// title into the window bar instead of adding another row to the screen.
+	lines := strings.Split(body, "\n")
+	if len(lines) > 0 && strings.HasPrefix(lines[0], "NETRISE // ") {
+		lines = lines[1:]
+		if len(lines) > 0 && lines[0] == "" {
+			lines = lines[1:]
+		}
+	}
+	body = strings.Join(lines, "\n")
+	topTitle := "+--[ NETRISE // " + title + " ]"
+	if len(topTitle) < inner+2 {
+		topTitle += strings.Repeat("-", inner+2-len(topTitle))
+	}
+	if len(topTitle) > inner+4 {
+		topTitle = topTitle[:inner+3]
+	}
+	topTitle += "+"
+	lines = strings.Split(wrapTerminalContent(body, inner), "\n")
+	var out strings.Builder
+	out.WriteString(topTitle)
+	out.WriteByte('\n')
+	for _, line := range lines {
+		out.WriteString("| ")
+		out.WriteString(line)
+		if padding := inner - len(line); padding > 0 {
+			out.WriteString(strings.Repeat(" ", padding))
+		}
+		out.WriteString(" |\n")
+	}
+	return out.String()
 }
 
 // mouseKey makes the visible action rail and list controls genuine controls,
@@ -554,6 +599,9 @@ func actionTokenAt(line string, x int) (string, bool) {
 				next = close + 1 + following
 			}
 			if x < next {
+				if strings.ContainsAny(key, "/,") {
+					key = string(key[0])
+				}
 				if key == "space" {
 					return " ", true
 				}
@@ -667,7 +715,7 @@ func tuiHeader(faction game.Faction, tick int64) string {
 
 func tuiRail(value string, width int) string {
 	accent, _, _, muted := tuiTheme()
-	return accent.Render("+-") + " " + muted.Render(wrapActionRail(value, width))
+	return accent.Render("+- ACTIONS >") + " " + muted.Render(wrapActionRail(value, width-12))
 }
 
 func (m Model) compact() bool { return m.width > 0 && (m.width < 80 || m.height > 0 && m.height < 24) }
@@ -691,7 +739,7 @@ func (m Model) runnerOverviewView() string {
 	resources += "\n" + tuiBar(fmt.Sprintf("%d/%d", m.state.Resources.Bots, m.state.Resources.BotCapacity), "BOT LOAD", panelWidth-18)
 	activity := fmt.Sprintf("TICK      %d\n%s\n%s\n%s", m.state.LogicalTick, m.reconLine(), m.automationSummary(), m.offlineLine())
 	upper := lipgloss.JoinHorizontal(lipgloss.Top, tuiPanel("ECONOMY", resources, panelWidth, secondary), " ", tuiPanel("ACTIVITY", activity, panelWidth, secondary))
-	monitor := tuiPanel("OPERATIONS // LIVE MONITOR", battle+"\n\n"+m.nextHint(), width-2, accent)
+	monitor := tuiPanel("OPERATIONS // LIVE MONITOR", battle+"\n"+m.progressionSummary(), width-2, accent)
 	controls := "[c] contract  [b] rig  [u] compiler  [f] bot  [a] breach  [t] targets  [g] upgrades  [A] automation  [y] research  [h] guide  [l] archive  [S] settings  [p] prestige  [q] quit"
 	if m.state.ActiveBattle != nil {
 		controls = "[space] pause  [1/2/4] speed  [r] reinforce once  [w] withdraw  [q] quit"
@@ -701,6 +749,23 @@ func (m Model) runnerOverviewView() string {
 		status = "SYSTEM READY // deterministic simulation online"
 	}
 	return tuiHeader(m.state.Faction, m.state.LogicalTick) + "\n" + upper + "\n" + monitor + "\n" + warning.Render("NEXT: ") + muted.Render(m.nextHint()) + "\n" + muted.Render(status) + "\n" + tuiRail(controls, width-2)
+}
+
+func (m Model) progressionSummary() string {
+	steps := m.tutorialSteps()
+	done := 0
+	next := "keep improving the campaign"
+	action := "open the progression guide with [h]"
+	for _, step := range steps {
+		if step.Done {
+			done++
+			continue
+		}
+		next = step.Title
+		action = step.Action
+		break
+	}
+	return fmt.Sprintf("PROGRESSION %d/%d\nNOW: %s\nDO: %s", done, len(steps), strings.ToUpper(next), action)
 }
 
 func (m Model) compactView() string {
