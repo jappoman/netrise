@@ -47,6 +47,30 @@ func New(s game.State, e *sim.Engine, dataDir string) Model {
 func (m Model) Init() tea.Cmd { return tea.Tick(1e9, func(time.Time) tea.Msg { return tickMsg{} }) }
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
+	case tea.MouseMsg:
+		mouse := v.Mouse()
+		if m.screen == "targets" && mouse.Button == tea.MouseLeft {
+			row := (mouse.Y - 2) / 2
+			if row >= 0 && row < len(m.engine.Catalog.Targets) {
+				m.selectedTarget = row
+				return m, nil
+			}
+		}
+		if key, ok := m.mouseKey(v); ok {
+			keyMsg := tea.Key{Text: key}
+			switch key {
+			case "up":
+				keyMsg.Code = tea.KeyUp
+			case "down":
+				keyMsg.Code = tea.KeyDown
+			case "space":
+				keyMsg.Code = tea.KeySpace
+			default:
+				keyMsg.Code = rune(key[0])
+			}
+			return m.Update(tea.KeyPressMsg(keyMsg))
+		}
+		return m, nil
 	case tea.KeyMsg:
 		if v.String() == "q" || v.String() == "ctrl+c" {
 			m.saveNow()
@@ -460,7 +484,85 @@ func terminalView(content string, widths ...int) tea.View {
 	content = wrapTerminalContent(content, width)
 	view := tea.NewView(content)
 	view.AltScreen = true
+	view.MouseMode = tea.MouseModeCellMotion
 	return view
+}
+
+// mouseKey makes the visible action rail and list controls genuine controls,
+// while routing the resulting action through the same keyboard command path.
+// This keeps mouse and keyboard behavior identical and avoids a second input
+// implementation in the TUI.
+func (m Model) mouseKey(msg tea.MouseMsg) (string, bool) {
+	mouse := msg.Mouse()
+	if mouse.Button == tea.MouseWheelUp || mouse.Button == tea.MouseWheelDown {
+		if mouse.Button == tea.MouseWheelUp {
+			return "up", true
+		}
+		return "down", true
+	}
+	if mouse.Button != tea.MouseLeft {
+		return "", false
+	}
+	content := m.View().Content
+	content = stripANSI(content)
+	lines := strings.Split(content, "\n")
+	if mouse.Y < 0 || mouse.Y >= len(lines) {
+		return "", false
+	}
+	line := lines[mouse.Y]
+	return actionTokenAt(line, mouse.X)
+}
+
+func stripANSI(value string) string {
+	var out strings.Builder
+	inEscape := false
+	for _, r := range value {
+		if inEscape {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+				inEscape = false
+			}
+			continue
+		}
+		if r == '\x1b' {
+			inEscape = true
+			continue
+		}
+		out.WriteRune(r)
+	}
+	return out.String()
+}
+
+func actionTokenAt(line string, x int) (string, bool) {
+	if x < 0 {
+		return "", false
+	}
+	for start := 0; start < len(line); {
+		open := strings.IndexByte(line[start:], '[')
+		if open < 0 {
+			return "", false
+		}
+		open += start
+		close := strings.IndexByte(line[open:], ']')
+		if close < 0 {
+			return "", false
+		}
+		close += open
+		key := line[open+1 : close]
+		if key != "" && x >= open {
+			next := len(line)
+			if following := strings.IndexByte(line[close+1:], '['); following >= 0 {
+				next = close + 1 + following
+			}
+			if x < next {
+				if key == "space" {
+					return " ", true
+				}
+				return key, true
+			}
+		}
+		start = close + 1
+	}
+	return "", false
 }
 
 func wrapTerminalContent(content string, width int) string {
@@ -764,6 +866,9 @@ func (m Model) reconLine() string {
 func (m Model) automationSummary() string {
 	a := m.state.Automation
 	if !a.Contracts && !a.Fabrication && a.ReconTargetID == "" && a.ContractEarned == 0 && a.FabricationSpent == 0 && a.ReconSpent == 0 {
+		if !hasUpgrade(m.state, "autodialer") {
+			return "AUTOMATION: LOCKED // install Autodialer in [g] upgrades"
+		}
 		return "AUTOMATION: OFF (press [A] to configure)"
 	}
 	return fmt.Sprintf("AUTOMATION: contracts %d/%d | fabrication %d/%d | recon %d/%d", a.ContractEarned, effectiveBudget(a.ContractBudget), a.FabricationSpent, effectiveBudget(a.FabricationBudget), a.ReconSpent, effectiveBudget(a.ReconBudget))

@@ -50,6 +50,28 @@ func TestPlayerViewUsesFullScreenAlternateBuffer(t *testing.T) {
 	if view := m.View(); !view.AltScreen {
 		t.Fatal("player-facing TUI did not request the terminal alternate screen")
 	}
+	if view := m.View(); view.MouseMode != tea.MouseModeCellMotion {
+		t.Fatal("player-facing TUI did not enable cell-motion mouse input")
+	}
+}
+
+func TestMouseClickUsesVisibleActionRail(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	m := New(sim.NewState(2), sim.New(content.Catalog{SchemaVersion: 1}, 2), "")
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = updated.(Model)
+	lines := strings.Split(m.View().Content, "\n")
+	for y, line := range lines {
+		if x := strings.Index(line, "[c] contract"); x >= 0 {
+			updated, _ = m.Update(tea.MouseClickMsg{X: x + 2, Y: y, Button: tea.MouseLeft})
+			m = updated.(Model)
+			if m.state.Resources.Credits != mathx.New(35) {
+				t.Fatalf("mouse click did not collect the visible contract: %s", m.View().Content)
+			}
+			return
+		}
+	}
+	t.Fatal("overview action rail did not expose the contract action")
 }
 
 func TestUpgradeMenuFitsAtStandardTerminalHeight(t *testing.T) {
