@@ -55,6 +55,21 @@ func TestPlayerViewUsesFullScreenAlternateBuffer(t *testing.T) {
 	}
 }
 
+func TestPlayerViewFillsTerminalHeightAndShowsWindowActions(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	m := New(sim.NewState(2), sim.New(content.Catalog{SchemaVersion: 1}, 2), "")
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m = updated.(Model)
+	m.screen = "automation"
+	view := m.View().Content
+	if lines := strings.Split(strings.TrimSuffix(view, "\n"), "\n"); len(lines) < m.height-1 {
+		t.Fatalf("TUI did not fill terminal height: got %d lines for height %d", len(lines), m.height)
+	}
+	if !strings.Contains(view, "CLICK [key] ACTIONS") {
+		t.Fatalf("window did not expose its clickable action strip: %s", view)
+	}
+}
+
 func TestMouseClickUsesVisibleActionRail(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	m := New(sim.NewState(2), sim.New(content.Catalog{SchemaVersion: 1}, 2), "")

@@ -413,62 +413,82 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m Model) View() tea.View {
 	if m.screen == "battle" {
 		if m.compact() {
-			return terminalView(m.compactBattleView(), m.width)
+			return m.terminalView(m.compactBattleView())
 		}
-		return terminalView(m.battleView(), m.width)
+		return m.terminalView(m.battleView())
 	}
 	if m.compact() && m.screen == "overview" {
-		return terminalView(m.compactView(), m.width)
+		return m.terminalView(m.compactView())
 	}
 	if m.screen == "targets" {
-		return terminalView(m.windowView("TARGETS // SELECT OPERATION", m.targetsView()), m.width)
+		return m.terminalView(m.windowView("TARGETS // SELECT OPERATION", m.targetsView()))
 	}
 	if m.screen == "preflight" {
-		return terminalView(m.windowView("PREFLIGHT // REVIEW RISK", m.preflightView()), m.width)
+		return m.terminalView(m.windowView("PREFLIGHT // REVIEW RISK", m.preflightView()))
 	}
 	if m.screen == "result" {
-		return terminalView(m.windowView("RESULT // OPERATION COMPLETE", m.resultView()), m.width)
+		return m.terminalView(m.windowView("RESULT // OPERATION COMPLETE", m.resultView()))
 	}
 	if m.screen == "research" {
-		return terminalView(m.windowView("RESEARCH // NEXT CAPABILITY", m.researchView()), m.width)
+		return m.terminalView(m.windowView("RESEARCH // NEXT CAPABILITY", m.researchView()))
 	}
 	if m.screen == "upgrades" {
-		return terminalView(m.windowView("UPGRADES // SPEND CREDITS", m.upgradesView()), m.width)
+		return m.terminalView(m.windowView("UPGRADES // SPEND CREDITS", m.upgradesView()))
 	}
 	if m.screen == "automation" {
 		if m.state.Faction == game.Corporation {
-			return terminalView(m.windowView("CORPORATION POLICIES", m.corpMaintenanceView()), m.width)
+			return m.terminalView(m.windowView("CORPORATION POLICIES", m.corpMaintenanceView()))
 		}
-		return terminalView(m.windowView("AUTOMATION // SET BUDGET", m.automationView()), m.width)
+		return m.terminalView(m.windowView("AUTOMATION // SET BUDGET", m.automationView()))
 	}
 	if m.screen == "corp-report" {
-		return terminalView(m.windowView("CORPORATION REPORT", m.corpReportView()), m.width)
+		return m.terminalView(m.windowView("CORPORATION REPORT", m.corpReportView()))
 	}
 	if m.screen == "archive" {
-		return terminalView(m.windowView("ARCHIVE // RECENT EVENTS", m.archiveView()), m.width)
+		return m.terminalView(m.windowView("ARCHIVE // RECENT EVENTS", m.archiveView()))
 	}
 	if m.screen == "settings" {
-		return terminalView(m.windowView("SETTINGS // DISPLAY", m.settingsView()), m.width)
+		return m.terminalView(m.windowView("SETTINGS // DISPLAY", m.settingsView()))
 	}
 	if m.screen == "prestige" {
-		return terminalView(m.windowView("IDENTITY BURN // RESET", m.prestigeView()), m.width)
+		return m.terminalView(m.windowView("IDENTITY BURN // RESET", m.prestigeView()))
 	}
 	if m.screen == "restructure" {
-		return terminalView(m.windowView("RESTRUCTURE // RESET", m.restructureView()), m.width)
+		return m.terminalView(m.windowView("RESTRUCTURE // RESET", m.restructureView()))
 	}
 	if m.screen == "help" {
-		return terminalView(m.windowView("HELP // CONTROLS", m.helpView()), m.width)
+		return m.terminalView(m.windowView("HELP // CONTROLS", m.helpView()))
 	}
 	if m.screen == "tutorial" {
-		return terminalView(m.windowView("PROGRESSION GUIDE", m.tutorialView()), m.width)
+		return m.terminalView(m.windowView("PROGRESSION GUIDE", m.tutorialView()))
 	}
 	if m.state.Faction == game.Corporation {
-		return terminalView(m.corpOverviewView(), m.width)
+		return m.terminalView(m.corpOverviewView())
 	}
-	return terminalView(m.runnerOverviewView(), m.width)
+	return m.terminalView(m.runnerOverviewView())
 }
 
 func terminalView(content string, widths ...int) tea.View {
+	width := 76
+	if len(widths) > 0 && widths[0] > 0 && widths[0] < width {
+		width = widths[0]
+	}
+	return renderTerminalView(content, width, 0)
+}
+
+func (m Model) terminalView(content string) tea.View {
+	width := 76
+	if m.width > 0 && m.width < width {
+		width = m.width
+	}
+	height := m.height
+	if height <= 0 {
+		height = 24
+	}
+	return renderTerminalView(content, width, height)
+}
+
+func renderTerminalView(content string, width, height int) tea.View {
 	if os.Getenv("NETRISE_ASCII") != "" {
 		content = strings.Map(func(r rune) rune {
 			if r > 127 {
@@ -477,11 +497,15 @@ func terminalView(content string, widths ...int) tea.View {
 			return r
 		}, content)
 	}
-	width := 76
-	if len(widths) > 0 && widths[0] > 0 && widths[0] < width {
-		width = widths[0]
-	}
 	content = wrapTerminalContent(content, width)
+	content = strings.TrimRight(content, "\n")
+	if height > 0 {
+		lines := strings.Split(content, "\n")
+		for len(lines) < height {
+			lines = append(lines, "")
+		}
+		content = strings.Join(lines, "\n")
+	}
 	view := tea.NewView(content)
 	view.AltScreen = true
 	view.MouseMode = tea.MouseModeCellMotion
@@ -490,7 +514,7 @@ func terminalView(content string, widths ...int) tea.View {
 
 // windowView keeps secondary screens inside the same terminal shell. It is a
 // deliberately plain ASCII window: the title bar, left/right frame and bottom
-// escape hint make it obvious that this is an in-place panel, not a new mode.
+// action strip make it obvious that this is an in-place panel, not a new mode.
 func (m Model) windowView(title, body string) string {
 	width := 76
 	if m.width > 0 && m.width < width {
@@ -529,6 +553,24 @@ func (m Model) windowView(title, body string) string {
 			out.WriteString(strings.Repeat(" ", padding))
 		}
 		out.WriteString(" |\n")
+	}
+	// Keep the standard 80x24 layout usable. Tall terminals get the complete
+	// bottom frame; dense screens retain their own inline action hint instead
+	// of being pushed below the visible viewport.
+	if m.height >= 28 || len(lines)+3 <= 24 {
+		footer := "CLICK [key] ACTIONS  |  arrows: move  enter: apply  esc: close"
+		if len(footer) > inner {
+			footer = footer[:inner]
+		}
+		out.WriteString("| ")
+		out.WriteString(footer)
+		if padding := inner - len(footer); padding > 0 {
+			out.WriteString(strings.Repeat(" ", padding))
+		}
+		out.WriteString(" |\n")
+		out.WriteString("+")
+		out.WriteString(strings.Repeat("-", inner+2))
+		out.WriteString("+")
 	}
 	return out.String()
 }
@@ -715,7 +757,7 @@ func tuiHeader(faction game.Faction, tick int64) string {
 
 func tuiRail(value string, width int) string {
 	accent, _, _, muted := tuiTheme()
-	return accent.Render("+- ACTIONS >") + " " + muted.Render(wrapActionRail(value, width-12))
+	return accent.Render("+- CLICK/KEY ACTIONS >") + " " + muted.Render(wrapActionRail(value, width-22))
 }
 
 func (m Model) compact() bool { return m.width > 0 && (m.width < 80 || m.height > 0 && m.height < 24) }
@@ -1102,7 +1144,7 @@ func (m Model) automationView() string {
 			marker = "> "
 		}
 		state, spent, budget := m.automationPolicyState(policy)
-		lines += fmt.Sprintf("%s%-14s %-10s %d/%d credits\n", marker, policy, state, spent, budget)
+		lines += fmt.Sprintf("%s[%-12s] %-10s %d/%d credits\n", marker, strings.ToUpper(policy), state, spent, budget)
 	}
 	target := m.state.Automation.ReconTargetID
 	if target == "" {
