@@ -553,12 +553,14 @@ func tuiBar(value, label string, width int) string {
 }
 
 func tuiHeader(faction game.Faction, tick int64) string {
-	accent, _, _, muted := tuiTheme()
+	accent, _, _, _ := tuiTheme()
 	name := "RUNNER"
 	if faction == game.Corporation {
 		name = "CORPORATION"
 	}
-	return accent.Render("NETRISE") + muted.Render(" // "+name+" OPERATIONS") + "    " + muted.Render(fmt.Sprintf("T+%06d", tick))
+	// Keep secondary text unstyled so ANSI escape sequences cannot make the
+	// header exceed the 80-column compatibility budget in legacy terminals.
+	return accent.Render("NETRISE") + " // " + name + " OPS    " + fmt.Sprintf("T+%06d", tick)
 }
 
 func tuiRail(value string, width int) string {
