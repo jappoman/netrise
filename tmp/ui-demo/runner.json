@@ -1,0 +1,425 @@
+{
+  "schema_version": 1,
+  "game_version": "0.1.0",
+  "campaign_id": "runner-01",
+  "faction": "runner",
+  "world_seed": 1,
+  "rng_state": 6530888040743525454,
+  "logical_tick": 2631,
+  "saved_at_utc": "2026-12-23T15:38:55.49185707Z",
+  "resources": {
+    "credits": 215000,
+    "compute": 5629000,
+    "data": 0,
+    "data_capacity": 100,
+    "bots": 0,
+    "bot_capacity": 20,
+    "compute_remainder": 0
+  },
+  "generators": [
+    {
+      "id": "salvaged_rig",
+      "count": 1
+    }
+  ],
+  "upgrades": [
+    "secondhand_compiler",
+    "heat_sink_array",
+    "street_contacts"
+  ],
+  "heat_bp": 0,
+  "automation": {
+    "contracts": false,
+    "fabrication": false,
+    "contract_budget": 0,
+    "contract_earned": 0,
+    "fabrication_budget": 0,
+    "fabrication_spent": 0,
+    "recon_budget": 0,
+    "recon_spent": 0
+  },
+  "run_extracted_data": 0,
+  "ghost_keys": 0,
+  "prestige_count": 0,
+  "event_log": [
+    {
+      "tick": 1676,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1678,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1678,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1679,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1679,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1680,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1680,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1680,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1680,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1681,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1681,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1681,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1681,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1681,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1681,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1682,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1682,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1682,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1682,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1682,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1682,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1683,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1683,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1683,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1683,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1683,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1683,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1684,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1684,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1684,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1684,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1684,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1685,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1685,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1685,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 1723,
+      "type": "UpgradePurchased",
+      "message": "Secondhand Compiler installed."
+    },
+    {
+      "tick": 1772,
+      "type": "UpgradePurchased",
+      "message": "Heat Sink Array installed."
+    },
+    {
+      "tick": 1775,
+      "type": "UpgradePurchased",
+      "message": "Street Contacts installed."
+    },
+    {
+      "tick": 2262,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 2262,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 2262,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 2262,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 2262,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 2262,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 2262,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 2263,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 2263,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 2263,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 2263,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 2263,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 2263,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 2264,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 2264,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 2264,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 2264,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 2264,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 2264,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 2265,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 2265,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 2265,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 2265,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 2265,
+      "type": "ResourceProduced",
+      "message": "Street contract settled.",
+      "amount": 10
+    },
+    {
+      "tick": 2266,
+      "type": "GeneratorPurchased",
+      "message": "Salvaged Rig online."
+    }
+  ],
+  "offline_summary": {
+    "ticks": 1465,
+    "compute_produced": 2930000,
+    "capital_produced": 0
+  }
+}
