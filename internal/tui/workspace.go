@@ -4,6 +4,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"fmt"
 	"github.com/jappoman/netrise/internal/game"
+	"github.com/jappoman/netrise/internal/mathx"
 	"strings"
 )
 
@@ -59,16 +60,11 @@ func (m Model) workspaceResourceRail(width int, accent, secondary lipgloss.Style
 }
 
 func (m Model) workspaceNavigation() string {
-	items := []struct{ screen, label string }{{"overview", "Overview"}}
-	if m.state.Faction == game.Corporation {
-		items = append(items, struct{ screen, label string }{"corp-report", "Portfolio"}, struct{ screen, label string }{"battle", "Security"}, struct{ screen, label string }{"research", "Research"}, struct{ screen, label string }{"corp-report", "Markets"}, struct{ screen, label string }{"automation", "Policies"}, struct{ screen, label string }{"archive", "Archive"})
-	} else {
-		items = append(items, struct{ screen, label string }{"targets", "Operations"}, struct{ screen, label string }{"targets", "Targets"}, struct{ screen, label string }{"upgrades", "Upgrades"}, struct{ screen, label string }{"research", "Research"}, struct{ screen, label string }{"automation", "Automation"}, struct{ screen, label string }{"archive", "Archive"})
-	}
+	items := m.workspaceNavEntries()
 	var b strings.Builder
-	for _, item := range items {
+	for i, item := range items {
 		marker := "  "
-		if item.screen == m.screen || (item.label == "Operations" && (m.screen == "preflight" || m.screen == "battle" || m.screen == "result")) {
+		if i == m.navIndex {
 			marker = "> "
 		}
 		b.WriteString(marker + item.label + "\n")
@@ -80,43 +76,48 @@ func (m Model) workspaceNavigation() string {
 	return b.String()
 }
 
-func (m *Model) navigateWorkspace(key string) bool {
+type workspaceNavEntry struct{ screen, label string }
+
+func (m Model) workspaceNavEntries() []workspaceNavEntry {
 	if m.state.Faction == game.Corporation {
-		switch key {
-		case "1":
-			m.screen = "overview"
-		case "2":
-			m.screen = "corp-report"
-		case "3":
-			m.screen = "battle"
-		case "4":
-			m.screen = "research"
-		case "5":
-			m.screen = "automation"
-		case "6":
-			m.screen = "archive"
-		default:
-			return false
-		}
-	} else {
-		switch key {
-		case "1":
-			m.screen = "overview"
-		case "2", "3":
-			m.screen = "targets"
-		case "4":
-			m.screen = "upgrades"
-		case "5":
-			m.screen = "research"
-		case "6":
-			m.screen = "automation"
-		default:
-			return false
-		}
+		return []workspaceNavEntry{{"overview", "Overview"}, {"corp-report", "Portfolio"}, {"battle", "Security"}, {"research", "Research"}, {"corp-report", "Markets"}, {"automation", "Policies"}, {"archive", "Archive"}}
 	}
-	return true
+	return []workspaceNavEntry{{"overview", "Overview"}, {"targets", "Operations"}, {"targets", "Targets"}, {"upgrades", "Upgrades"}, {"research", "Research"}, {"automation", "Automation"}, {"archive", "Archive"}}
 }
 
+func (m *Model) navigateWorkspace(key string) {
+	items := m.workspaceNavEntries()
+	if len(items) == 0 {
+		return
+	}
+	switch key {
+	case "up":
+		m.navIndex = (m.navIndex + len(items) - 1) % len(items)
+	case "down":
+		m.navIndex = (m.navIndex + 1) % len(items)
+	case "enter":
+		m.screen = items[m.navIndex].screen
+		return
+	case "1", "2", "3", "4", "5", "6":
+		index := int(key[0] - '1')
+		if index >= len(items) {
+			return
+		}
+		m.navIndex = index
+		m.screen = items[index].screen
+	default:
+		return
+	}
+	// Navigation movement previews the selected destination, matching the
+	// focused-list behavior of lazygit and lazydocker.
+	m.screen = items[m.navIndex].screen
+	if items[m.navIndex].label == "Operations" || items[m.navIndex].label == "Targets" {
+		m.screen = "targets"
+	}
+	if items[m.navIndex].label == "Security" {
+		m.screen = "corp-report"
+	}
+}
 func (m Model) workspaceTitle() string {
 	switch m.screen {
 	case "overview":
@@ -217,7 +218,38 @@ func (m Model) workspaceInspector() string {
 		return fmt.Sprintf("ACTIVE BREACH\n\nTARGET: %s\nLAYER: %d\nBOTS: %d\nICE: %d\nTRACE: %d%%\n\n[space] pause\n[1/2/4] speed\n[r] reinforce\n[w] withdraw", m.state.ActiveBattle.TargetID, m.state.ActiveBattle.LayerIndex+1, m.state.ActiveBattle.LiveBots, m.state.ActiveBattle.DefenderICE, m.state.ActiveBattle.TraceBP/100)
 	}
 	if m.screen == "targets" || m.screen == "preflight" {
-		return "TARGET INSPECTOR\n\nSelect a target in Operations.\n\nIntel replaces uncertainty with a better estimate of ICE and loot.\n\n[i] start recon\n[enter] preflight"
+		if len(m.engine.Catalog.Targets) == 0 {
+			return "TARGET INSPECTOR\n\nNo targets in catalog."
+		}
+		t := m.engine.Catalog.Targets[m.selectedTarget]
+		intel := targetIntel(m.state, t.ID)
+		return fmt.Sprintf("TARGET INSPECTOR\n\n%s\n%s\n\nINTEL: %d%% (%s)\nICE: %s\nLOOT: %s\nACCESS: %s\nCOOLDOWN: %s\n\n[i] recon\n[enter] preflight", t.Name, t.Corporation, intel, intelConfidence(intel), targetICESummary(t, intel), targetLootSummary(t, intel), targetAccessLabel(m.state, t.ID), targetCooldownLabel(m.state, t.ID))
+	}
+	if m.screen == "upgrades" && len(m.engine.Catalog.Upgrades) > 0 {
+		u := m.engine.Catalog.Upgrades[m.selectedUpgrade]
+		effect := upgradeEffectText(u.Effects)
+		if effect == "" {
+			effect = "No numeric modifier; unlocks a new operation."
+		}
+		state := "AVAILABLE"
+		if hasUpgrade(m.state, u.ID) {
+			state = "INSTALLED"
+		} else if m.state.Resources.Credits < mathx.New(u.Cost) {
+			state = fmt.Sprintf("NEED %d CR", u.Cost)
+		}
+		return fmt.Sprintf("UPGRADE INSPECTOR\n\n%s\n%s\n\nCOST: %d credits\nSTATUS: %s\nEFFECT: %s\n\n[enter] purchase\n[up/down] select", u.Name, u.Description, u.Cost, state, effect)
+	}
+	if m.screen == "research" && len(m.engine.Catalog.Research) > 0 {
+		n := m.engine.Catalog.Research[0]
+		if id := m.selectedResearchIDForDisplay(); id != "" {
+			for _, candidate := range m.engine.Catalog.Research {
+				if candidate.ID == id {
+					n = candidate
+					break
+				}
+			}
+		}
+		return fmt.Sprintf("RESEARCH INSPECTOR\n\n%s\n%s\n\nCOST: %d data\nPREREQUISITES: %s\nEFFECT: %s\n\n[enter] buy available node", n.Name, n.Description, m.engine.ResearchCost(m.state, n.CostData), strings.Join(n.Prerequisites, ", "), researchEffectText(n.Effects))
 	}
 	return fmt.Sprintf("RUNNER STATUS\n\n%s\n\nNEXT\n%s\n\nUse the navigation panel to keep the overview visible while inspecting an operation.", m.automationSummary(), m.nextHint())
 }

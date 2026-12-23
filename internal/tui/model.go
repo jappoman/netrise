@@ -33,6 +33,7 @@ type Model struct {
 	screen           string
 	selectedTarget   int
 	selectedUpgrade  int
+	selectedResearch int
 	commitmentPct    int64
 	automationPolicy int
 	automationBudget int64
@@ -41,6 +42,7 @@ type Model struct {
 	playbackSpeed    int64
 	archiveOffset    int
 	focusPanel       int
+	navIndex         int
 }
 
 const (
@@ -119,9 +121,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.wideWorkspace() && m.focusPanel == focusNavigation {
-			if m.navigateWorkspace(v.String()) {
-				return m, nil
-			}
+			m.navigateWorkspace(v.String())
+			return m, nil
 		}
 		if m.screen == "tutorial" {
 			if v.String() == "esc" || v.String() == "o" || v.String() == "h" {
@@ -174,8 +175,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.screen == "research" {
 			switch v.String() {
+			case "up":
+				if m.selectedResearch > 0 {
+					m.selectedResearch--
+				}
+			case "down":
+				if m.selectedResearch+1 < len(m.engine.Catalog.Research) {
+					m.selectedResearch++
+				}
 			case "enter":
-				if id := m.nextResearchID(); id != "" {
+				if id := m.selectedResearchID(); id != "" {
 					m.applyCommand(game.Command{Kind: game.BuyResearch, ID: id})
 				}
 			case "esc", "o":
@@ -1129,11 +1138,15 @@ func resultNextHint(outcome string) string {
 
 func (m Model) researchView() string {
 	lines := fmt.Sprintf("NETRISE // RESEARCH\n\nDATA: %s / %d capacity\n\n", m.state.Resources.Data, m.state.Resources.DataCapacity)
-	start, end := visibleListRange(len(m.engine.Catalog.Research), 0, m.height, 2, 9)
+	start, end := visibleListRange(len(m.engine.Catalog.Research), m.selectedResearch, m.height, 2, 9)
 	if len(m.engine.Catalog.Research) > end-start {
 		lines += fmt.Sprintf("SHOWING %d-%d/%d\n", start+1, end, len(m.engine.Catalog.Research))
 	}
 	for _, node := range m.engine.Catalog.Research[start:end] {
+		marker := "  "
+		if node.ID == m.selectedResearchIDForDisplay() {
+			marker = "> "
+		}
 		state := "LOCKED"
 		cost := m.engine.ResearchCost(m.state, node.CostData)
 		if hasResearch(m.state, node.ID) {
@@ -1151,9 +1164,9 @@ func (m Model) researchView() string {
 		if effects := researchEffectText(node.Effects); effects != "" {
 			description += " // " + effects
 		}
-		lines += fmt.Sprintf("%-22s %-18s %s\n  %s\n", node.Name, node.ID, state, description)
+		lines += fmt.Sprintf("%s%-22s %-18s %s\n  %s\n", marker, node.Name, node.ID, state, description)
 	}
-	return lines + "\n[enter] buy next available node  [esc] overview\nNEXT: buy an AVAILABLE node when data and prerequisites are ready."
+	return lines + "\n[up/down] select  [enter] buy selected node  [esc] overview\nNEXT: buy an AVAILABLE node when data and prerequisites are ready."
 }
 
 func missingResearchPrerequisites(s game.State, prerequisites []string) string {
@@ -1739,6 +1752,23 @@ func (m Model) nextResearchID() string {
 		}
 	}
 	return ""
+}
+
+func (m Model) selectedResearchIDForDisplay() string {
+	if m.selectedResearch >= 0 && m.selectedResearch < len(m.engine.Catalog.Research) {
+		return m.engine.Catalog.Research[m.selectedResearch].ID
+	}
+	return ""
+}
+
+func (m Model) selectedResearchID() string {
+	if id := m.selectedResearchIDForDisplay(); id != "" {
+		node := m.engine.Catalog.Research[m.selectedResearch]
+		if !hasResearch(m.state, id) && researchPrerequisitesMet(m.state, node.Prerequisites) && m.state.Resources.Data >= mathx.New(m.engine.ResearchCost(m.state, node.CostData)) {
+			return id
+		}
+	}
+	return m.nextResearchID()
 }
 
 func hasResearch(s game.State, id string) bool { return containsString(s.Research, id) }
