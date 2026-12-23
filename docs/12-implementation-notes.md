@@ -526,3 +526,15 @@ engine rather than duplicating scaling arithmetic in the TUI. A single heartbeat
 continues while paused without advancing the simulation or creating a second
 timer chain on resume. See `docs/06-ui-ux.md` for the upstream source references
 and the rendering decision record.
+
+The persistent Status panel now exposes stocks and live production on every
+workspace screen. A read-only engine quote reports contract payout/cadence
+without advancing state; no passive-credit baseline or balance rule changed.
+Runner shop selection, commands and mouse hits all use filtered catalog lists:
+owned upgrades and completed technologies move to the read-only Installed
+inventory, which also derives hardware quantities from existing save state.
+Hardware purchases remain repeatable. No save schema migration is necessary.
+Economy tabs cycle with Left/Right, brackets or H. Explicit error severity
+colors rejected commands/save failures red and prevents timer events from
+immediately replacing them. Automated coverage exercises filtering, exact
+purchase IDs, inventory immutability, rate/cadence/budget behavior and color.

@@ -100,6 +100,18 @@ terminal without changing the terminal's reported size with `stty`:
 - Confirm buying locked research reports its prerequisite and does not buy
   a different available node. Opening preflight must not launch an attack.
 - Finish a battle, inspect Result and use `q` to save and restore the terminal.
+- Keep Upgrades focused for several seconds: Status compute must continue
+  increasing with its displayed rate. Credits start at `+0/s`; buy Autodialer,
+  enable contracts in `[5]` and verify the burst rate and budget stop.
+- After purchases, check that owned upgrades and completed technologies leave
+  their shop lists and appear in `[2]` Installed alongside hardware quantities.
+  Buying again from the filtered shop must act on the newly selected item.
+  Inventory Enter must not spend resources; reopen the save and inspect it again.
+- Focus `[2]` and cycle all three tabs in both directions with Left/Right and
+  brackets; H also cycles forward. Tab must still move between panels.
+- Attempt an unaffordable purchase: `ERROR:` must be red and remain visible
+  through background production, until a successful action replaces it.
+  Verify a readable error prefix with `NO_COLOR` and red in high contrast.
 
 ## Feedback to record
 

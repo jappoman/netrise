@@ -20,7 +20,7 @@ func (m *Model) focusWorkspace(id int) {
 		m.screen = "overview"
 	case panelEconomy:
 		m.screen = "upgrades"
-		if m.hardwareTab {
+		if m.economyTab == economyHardware {
 			m.screen = "hardware"
 		}
 		if m.state.Corp != nil {
@@ -93,7 +93,7 @@ func (m *Model) updateWorkspaceKey(key string) tea.Cmd {
 	}
 	if key == "space" && m.state.ActiveBattle != nil {
 		m.paused = !m.paused
-		m.status = m.playbackStatus()
+		m.setStatus(m.playbackStatus(), false)
 		return nil
 	}
 	if key == "esc" {
@@ -112,7 +112,7 @@ func (m *Model) updateWorkspaceKey(key string) tea.Cmd {
 		return nil
 	}
 	if key == "g" && m.state.Corp == nil {
-		m.hardwareTab = false
+		m.economyTab = economyUpgrades
 		m.focusWorkspace(panelEconomy)
 		return nil
 	}
@@ -136,8 +136,12 @@ func (m *Model) updateWorkspaceKey(key string) tea.Cmd {
 		m.focusPanel, m.screen, m.mainOffset = panelLog, "archive", 0
 		return nil
 	}
-	if (key == "[" || key == "]" || key == "H") && m.focusPanel == panelEconomy && m.state.Corp == nil {
-		m.hardwareTab = !m.hardwareTab
+	if (key == "[" || key == "]" || key == "H" || key == "left" || key == "right") && m.focusPanel == panelEconomy && m.state.Corp == nil {
+		delta := 1
+		if key == "[" || key == "left" {
+			delta = 2
+		}
+		m.economyTab = (m.economyTab + delta) % 3
 		m.focusWorkspace(panelEconomy)
 		return nil
 	}
@@ -279,8 +283,10 @@ func (m *Model) setWorkspaceSelection(id, selected int) {
 	case panelEconomy:
 		if m.state.Corp != nil {
 			m.selectedAsset = selected
-		} else if m.hardwareTab {
+		} else if m.economyTab == economyHardware {
 			m.selectedGenerator = selected
+		} else if m.economyTab == economyInstalled {
+			m.selectedInstalled = selected
 		} else {
 			m.selectedUpgrade = selected
 		}
@@ -334,15 +340,17 @@ func (m *Model) activateWorkspaceSelection() {
 	case panelEconomy:
 		if m.state.Corp != nil {
 			m.applyCommand(game.Command{Kind: game.CorpBuildAsset, ID: m.engine.Catalog.CorpAssets[selected].ID})
-		} else if m.hardwareTab {
+		} else if m.economyTab == economyHardware {
 			m.applyCommand(game.Command{Kind: game.BuyGenerator, ID: m.engine.Catalog.Generators[selected].ID})
+		} else if m.economyTab == economyInstalled {
+			m.setStatus("Installed inventory is read-only. Its effects are already active.", false)
 		} else {
-			m.applyCommand(game.Command{Kind: game.BuyUpgrade, ID: m.engine.Catalog.Upgrades[selected].ID})
+			m.applyCommand(game.Command{Kind: game.BuyUpgrade, ID: m.workspaceUpgrades(false)[selected].ID})
 		}
 	case panelTargets:
 		if m.state.Corp != nil {
 			if int64(selected) != m.state.Corp.MarketTier {
-				m.status = "select the next market tier; secured or later tiers cannot be purchased"
+				m.setStatus("select the next market tier; secured or later tiers cannot be purchased", true)
 				return
 			}
 			m.applyCommand(game.Command{Kind: game.CorpExpandMarket})
@@ -355,7 +363,7 @@ func (m *Model) activateWorkspaceSelection() {
 		if m.state.Corp != nil {
 			m.applyCommand(game.Command{Kind: game.CorpRunResearch})
 		} else {
-			m.applyCommand(game.Command{Kind: game.BuyResearch, ID: m.engine.Catalog.Research[selected].ID})
+			m.applyCommand(game.Command{Kind: game.BuyResearch, ID: m.workspaceResearchNodes()[selected].ID})
 		}
 	case panelAutomation:
 		m.enableSelectedAutomation()
@@ -387,9 +395,12 @@ func (m Model) workspaceActions() []workspaceAction {
 			a = append(a, workspaceAction{"c", "contract"}, workspaceAction{"u", "compiler"}, workspaceAction{"f", "bot"})
 		}
 	case panelEconomy:
-		a = append(a, workspaceAction{"up/down", "select"}, workspaceAction{"enter", "buy"})
+		a = append(a, workspaceAction{"up/down", "select"})
+		if m.state.Corp != nil || m.economyTab != economyInstalled {
+			a = append(a, workspaceAction{"enter", "buy"})
+		}
 		if m.state.Corp == nil {
-			a = append(a, workspaceAction{"H", "hardware"})
+			a = append(a, workspaceAction{"H", "tabs"})
 		}
 	case panelTargets:
 		a = append(a, workspaceAction{"up/down", "select"}, workspaceAction{"enter", "open"})

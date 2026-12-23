@@ -29,6 +29,7 @@ type Model struct {
 	width, height        int
 	dataDir              string
 	status               string
+	statusError          bool
 	saveCounter          int64
 	screen               string
 	selectedTarget       int
@@ -47,7 +48,8 @@ type Model struct {
 	selectedMarket       int
 	selectedGenerator    int
 	selectedCorpResearch int
-	hardwareTab          bool
+	economyTab           int
+	selectedInstalled    int
 	mainOffset           int
 	logOffset            int
 }
@@ -112,14 +114,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "space":
 				m.paused = !m.paused
 				if m.paused {
-					m.status = "battle playback paused"
+					m.setStatus("battle playback paused", false)
 					return m, nil
 				}
-				m.status = fmt.Sprintf("battle playback resumed at %dx", m.playbackSpeed)
+				m.setStatus(fmt.Sprintf("battle playback resumed at %dx", m.playbackSpeed), false)
 				return m, nil
 			case "1", "2", "4":
 				m.playbackSpeed = int64(v.String()[0] - '0')
-				m.status = fmt.Sprintf("playback speed %dx", m.playbackSpeed)
+				m.setStatus(fmt.Sprintf("playback speed %dx", m.playbackSpeed), false)
 				return m, nil
 			}
 		}
@@ -301,7 +303,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if v.String() == "t" {
 			if m.state.Faction == game.Corporation {
-				m.status = "targets are Runner operations; use [v] report or [A] policy"
+				m.setStatus("targets are Runner operations; use [v] report or [A] policy", true)
 				return m, nil
 			}
 			m.screen = "targets"
@@ -313,7 +315,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if v.String() == "y" {
 			if m.state.Faction == game.Corporation {
-				m.status = "research tree is a Runner operation; use [d] R&D or [v] report"
+				m.setStatus("research tree is a Runner operation; use [d] R&D or [v] report", true)
 				return m, nil
 			}
 			m.screen = "research"
@@ -433,8 +435,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.state, events, _ = m.engine.Apply(m.state, game.Command{Kind: game.AdvanceTicks, Ticks: ticks})
 		}
-		if len(events) > 0 {
-			m.status = events[len(events)-1].Message
+		if len(events) > 0 && !m.statusError {
+			m.setStatus(events[len(events)-1].Message, false)
 		}
 		if m.state.ActiveBattle != nil && (!m.wideWorkspace() || !hadBattle) {
 			m.screen = "battle"
@@ -455,7 +457,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.Init()
 	case tea.WindowSizeMsg:
+		wasWorkspace := m.wideWorkspace()
 		m.width, m.height = v.Width, v.Height
+		if wasWorkspace != m.wideWorkspace() {
+			m.remapCatalogSelections(wasWorkspace)
+		}
+		if m.wideWorkspace() {
+			m.syncUpgradeSelection()
+		}
 	}
 	return m, nil
 }
@@ -1965,9 +1974,12 @@ func (m *Model) applyCommand(command game.Command) {
 	var err error
 	m.state, events, err = m.engine.Apply(m.state, command)
 	if err != nil {
-		m.status = err.Error()
+		m.setStatus(err.Error(), true)
 	} else if len(events) > 0 {
-		m.status = events[len(events)-1].Message
+		m.setStatus(events[len(events)-1].Message, false)
+	}
+	if m.wideWorkspace() {
+		m.syncUpgradeSelection()
 	}
 	if m.state.ActiveBattle != nil {
 		m.screen = "battle"
@@ -2237,8 +2249,12 @@ func (m *Model) saveNow() {
 	}
 	m.state.SavedAtUTC = time.Now().UTC().Format(time.RFC3339Nano)
 	if err := save.Write(m.dataDir, m.state); err != nil {
-		m.status = "save error: " + err.Error()
+		m.setStatus("save error: "+err.Error(), true)
 	}
+}
+
+func (m *Model) setStatus(message string, isError bool) {
+	m.status, m.statusError = message, isError
 }
 
 // SavePath is kept here so callers can use the same path policy in diagnostics.

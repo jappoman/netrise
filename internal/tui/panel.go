@@ -19,9 +19,9 @@ func (r panelRect) contains(x, y int) bool {
 }
 
 type panelTheme struct {
-	text, muted, active, inactive, selected, hint lipgloss.Style
-	border                                        lipgloss.Border
-	plain                                         bool
+	text, muted, active, inactive, selected, hint, failure lipgloss.Style
+	border                                                 lipgloss.Border
+	plain                                                  bool
 }
 
 func newPanelTheme(faction game.Faction) panelTheme {
@@ -42,12 +42,14 @@ func newPanelTheme(faction game.Faction) panelTheme {
 	t.inactive = lipgloss.NewStyle().Foreground(lipgloss.Color("#a6adc8"))
 	t.selected = lipgloss.NewStyle().Background(lipgloss.Color("#89b4fa")).Foreground(lipgloss.Color("#11111b"))
 	t.hint = lipgloss.NewStyle().Foreground(lipgloss.Color("#89b4fa"))
+	t.failure = lipgloss.NewStyle().Foreground(lipgloss.Color("#f38ba8")).Bold(true)
 	if os.Getenv("NETRISE_HIGH_CONTRAST") != "" {
 		t.text = lipgloss.NewStyle().Foreground(lipgloss.Color("15"))
 		t.active = t.text.Bold(true)
 		t.inactive = lipgloss.NewStyle().Foreground(lipgloss.Color("7"))
 		t.selected = lipgloss.NewStyle().Foreground(lipgloss.Color("0")).Background(lipgloss.Color("15"))
 		t.hint, t.muted = t.text, t.text
+		t.failure = lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Bold(true)
 	}
 	return t
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/jappoman/netrise/internal/content"
 	"github.com/jappoman/netrise/internal/game"
 	"github.com/jappoman/netrise/internal/mathx"
+	"github.com/jappoman/netrise/internal/save"
 	"github.com/jappoman/netrise/internal/sim"
 )
 
@@ -36,6 +37,214 @@ func workspaceKey(t *testing.T, m Model, key string) Model {
 	t.Helper()
 	updated, _ := m.Update(tea.KeyPressMsg(tea.Key{Text: key}))
 	return updated.(Model)
+}
+
+func TestWorkspacePurchasesMoveToReadOnlyInventory(t *testing.T) {
+	catalog := workspaceCatalog(t)
+	s := sim.NewState(17)
+	s.Resources.Credits, s.Resources.Data = mathx.New(10000), mathx.New(100)
+	m := New(s, sim.New(catalog, 17), "")
+	m.width, m.height = 120, 32
+	m = workspaceKey(t, m, "2")
+	// Removing the first entry must not make the next purchase use a stale
+	// catalog index (or attempt to purchase the installed upgrade again).
+	for i := 0; i < 2; i++ {
+		m = workspaceKey(t, m, "enter")
+		if !hasUpgrade(m.state, catalog.Upgrades[i].ID) {
+			t.Fatal("wrong upgrade purchased after filtering")
+		}
+		_, rows, _ := m.workspaceList(panelEconomy)
+		if strings.Contains(strings.Join(rows, "\n"), catalog.Upgrades[i].Name) {
+			t.Fatal("installed upgrade remains purchasable")
+		}
+	}
+	m = workspaceKey(t, m, "right")
+	for i := 0; i < 2; i++ {
+		m = workspaceKey(t, m, "enter")
+	}
+	if m.ownedHardware(catalog.Generators[0].ID) != 2 {
+		t.Fatal("repeatable hardware purchase failed")
+	}
+	m = workspaceKey(t, m, "4")
+	m = workspaceKey(t, m, "enter")
+	if !hasResearch(m.state, catalog.Research[0].ID) {
+		t.Fatal("research failed")
+	}
+	_, rows, _ := m.workspaceList(panelResearch)
+	if strings.Contains(strings.Join(rows, "\n"), catalog.Research[0].Name) {
+		t.Fatal("completed technology remains purchasable")
+	}
+	m = workspaceKey(t, m, "enter")
+	if !hasResearch(m.state, catalog.Research[1].ID) {
+		t.Fatal("filtered research bought the wrong technology")
+	}
+	m = workspaceKey(t, m, "2")
+	m = workspaceKey(t, m, "H")
+	if m.economyTab != economyInstalled {
+		t.Fatal("H did not switch Hardware to Installed")
+	}
+	_, rows, _ = m.workspaceList(panelEconomy)
+	list := strings.Join(rows, "\n")
+	for _, want := range []string{catalog.Upgrades[0].Name, catalog.Upgrades[1].Name, catalog.Generators[0].Name + " x2", catalog.Research[0].Name, catalog.Research[1].Name} {
+		if !strings.Contains(list, want) {
+			t.Fatalf("inventory missing %q", want)
+		}
+	}
+	before, _ := json.Marshal(m.state)
+	for range rows {
+		_, detail := m.workspaceDetail()
+		if !strings.Contains(detail, "Read-only inventory") {
+			t.Fatal("inventory detail does not explain ownership")
+		}
+		m = workspaceKey(t, m, "enter")
+		m = workspaceKey(t, m, "down")
+	}
+	after, _ := json.Marshal(m.state)
+	if string(before) != string(after) {
+		t.Fatal("inventory inspection changed simulation state")
+	}
+	if strings.Contains(m.workspaceActionLine(), "buy") {
+		t.Fatal("inventory advertises a purchase action")
+	}
+	m.dataDir = t.TempDir()
+	m.saveNow()
+	restored, err := save.Read(m.dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened := New(restored, sim.New(catalog, 17), "")
+	if !reflect.DeepEqual(m.workspaceInventory(), reopened.workspaceInventory()) {
+		t.Fatal("save/reopen lost inventory quantities or effects")
+	}
+}
+
+func TestWorkspaceEconomyTabsCycleAndEmptyInventoryIsSafe(t *testing.T) {
+	m := New(sim.NewState(17), sim.New(workspaceCatalog(t), 17), "")
+	m.width, m.height = 80, 24
+	m = workspaceKey(t, m, "2")
+	for _, step := range []struct {
+		key string
+		tab int
+	}{{"left", economyInstalled}, {"]", economyUpgrades}, {"right", economyHardware}, {"H", economyInstalled}, {"[", economyHardware}} {
+		m = workspaceKey(t, m, step.key)
+		if m.economyTab != step.tab || m.focusPanel != panelEconomy {
+			t.Fatalf("%s did not cycle within the panel", step.key)
+		}
+	}
+	m = workspaceKey(t, m, "right")
+	m = workspaceKey(t, m, "enter")
+	_, detail := m.workspaceDetail()
+	if !strings.Contains(detail, "No equipment") {
+		t.Fatal("empty inventory has no explanation")
+	}
+	// Saved ownership also populates the inventory, without new purchase events.
+	for _, u := range m.engine.Catalog.Upgrades {
+		m.state.Upgrades = append(m.state.Upgrades, u.ID)
+	}
+	m.selectedUpgrade = 999
+	m.syncUpgradeSelection()
+	m = workspaceKey(t, m, "right")
+	m = workspaceKey(t, m, "enter")
+	_, detail = m.workspaceDetail()
+	if !strings.Contains(detail, "No upgrades left") || m.selectedUpgrade != 0 {
+		t.Fatal("exhausted shop selection is unsafe")
+	}
+}
+
+func TestWorkspaceLiveProductionWhileInspectingUpgrades(t *testing.T) {
+	m := New(sim.NewState(17), sim.New(workspaceCatalog(t), 17), "")
+	m.width, m.height = 120, 32
+	m = workspaceKey(t, m, "2")
+	before := m.state.Resources.Compute
+	updated, cmd := m.Update(tickMsg{})
+	m = updated.(Model)
+	if cmd == nil || m.state.Resources.Compute != before+mathx.New(2) {
+		t.Fatal("passive compute heartbeat stopped")
+	}
+	_, rows, _ := m.workspaceList(panelStatus)
+	if !strings.Contains(strings.Join(rows, "\n"), fmt.Sprintf("COMPUTE %s (+2/s)", m.state.Resources.Compute)) || m.screen != "upgrades" {
+		t.Fatal("live compute is not visible while shopping")
+	}
+	if m.workspaceCreditProduction() != "+0/s" || m.state.Resources.Credits != mathx.New(25) {
+		t.Fatal("unearned passive credits advertised")
+	}
+	m.state.Resources.Credits = mathx.New(1000)
+	m.applyCommand(game.Command{Kind: game.BuyUpgrade, ID: "autodialer"})
+	m.applyCommand(game.Command{Kind: game.EnableAutomation, ID: "contracts", Quantity: 15})
+	if m.workspaceCreditProduction() != "+10/4s" {
+		t.Fatal("contract cadence missing")
+	}
+	before = m.state.Resources.Credits
+	for i := 0; i < 8; i++ {
+		updated, _ = m.Update(tickMsg{})
+		m = updated.(Model)
+	}
+	if m.state.Resources.Credits != before+mathx.New(15) || m.workspaceCreditProduction() != "+0/s" {
+		t.Fatal("budget exhaustion not reflected in live production")
+	}
+	m.applyCommand(game.Command{Kind: game.BuyGenerator, ID: "salvaged_rig"})
+	_, rows, _ = m.workspaceList(panelStatus)
+	if !strings.Contains(strings.Join(rows, "\n"), fmt.Sprintf("(+%d/s)", m.engine.ComputeRate(m.state))) || m.engine.ComputeRate(m.state) <= 2 {
+		t.Fatal("hardware production increase not shown")
+	}
+}
+
+func TestWorkspaceErrorSeverityAndColor(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("NETRISE_HIGH_CONTRAST", "")
+	m := New(sim.NewState(17), sim.New(workspaceCatalog(t), 17), "")
+	m.width, m.height = 120, 32
+	m = workspaceKey(t, m, "2")
+	m = workspaceKey(t, m, "enter")
+	if !m.statusError {
+		t.Fatal("rejected purchase has no error severity")
+	}
+	lines := strings.Split(m.View().Content, "\n")
+	errorLine := lines[m.height-2]
+	if !strings.Contains(ansi.Strip(errorLine), "ERROR: insufficient_credits") || !strings.Contains(errorLine, "38;2;243;139;168") {
+		t.Fatalf("error not rendered red: %q", errorLine)
+	}
+	t.Setenv("NETRISE_HIGH_CONTRAST", "1")
+	errorLine = strings.Split(m.View().Content, "\n")[m.height-2]
+	if !strings.Contains(errorLine, "91m") {
+		t.Fatalf("high-contrast error is not red: %q", errorLine)
+	}
+	m.state.Automation.Contracts, m.state.Automation.ContractBudget = true, 100
+	m.state.LogicalTick = 3
+	updated, _ := m.Update(tickMsg{})
+	m = updated.(Model)
+	if !m.statusError || !strings.Contains(m.status, "insufficient_credits") {
+		t.Fatal("background production erased the error")
+	}
+	t.Setenv("NO_COLOR", "1")
+	errorLine = strings.Split(m.View().Content, "\n")[m.height-2]
+	if strings.Contains(errorLine, "\x1b") || !strings.Contains(errorLine, "ERROR:") {
+		t.Fatal("NO_COLOR loses accessible error severity")
+	}
+	m = workspaceKey(t, m, "c")
+	if m.statusError || strings.Contains(m.status, "insufficient_credits") {
+		t.Fatal("successful user action retained stale error")
+	}
+}
+
+func TestWorkspaceFilteredSelectionSurvivesCompactResize(t *testing.T) {
+	s := sim.NewState(17)
+	s.Upgrades = []string{"secondhand_compiler"}
+	s.Research = []string{"hardware_01"}
+	m := New(s, sim.New(workspaceCatalog(t), 17), "")
+	m.width, m.height = 120, 32
+	m.selectedUpgrade, m.selectedResearch = 2, 1
+	wantUpgrade, wantResearch := m.workspaceUpgrades(false)[2].ID, m.workspaceResearchNodes()[1].ID
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 60, Height: 20})
+	m = updated.(Model)
+	if m.engine.Catalog.Upgrades[m.selectedUpgrade].ID != wantUpgrade || m.engine.Catalog.Research[m.selectedResearch].ID != wantResearch {
+		t.Fatal("compact resize changed selected catalog items")
+	}
+	updated, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = updated.(Model)
+	if m.workspaceUpgrades(false)[m.selectedUpgrade].ID != wantUpgrade || m.workspaceResearchNodes()[m.selectedResearch].ID != wantResearch {
+		t.Fatal("workspace resize changed selected catalog items")
+	}
 }
 
 func TestPanelFrameHasContinuousEdgesInTerminalCells(t *testing.T) {

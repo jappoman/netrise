@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/jappoman/netrise/internal/content"
 	"github.com/jappoman/netrise/internal/game"
 	"github.com/jappoman/netrise/internal/mathx"
 )
@@ -18,6 +19,12 @@ const (
 	panelResearch
 	panelAutomation
 	panelLog
+)
+
+const (
+	economyUpgrades = iota
+	economyHardware
+	economyInstalled
 )
 
 type workspaceLayout struct {
@@ -36,8 +43,8 @@ func (m Model) workspaceLayout() workspaceLayout {
 	logHeight := min(8, max(5, bodyHeight/4))
 	l.rects[panelMain] = panelRect{sideWidth + 1, 0, m.width - sideWidth - 1, bodyHeight - logHeight - 1}
 	l.rects[panelLog] = panelRect{sideWidth + 1, bodyHeight - logHeight, m.width - sideWidth - 1, logHeight}
-	heights := [5]int{3, 3, 3, 3, 3}
-	extra := bodyHeight - 4 - 15
+	heights := [5]int{5, 3, 3, 3, 3}
+	extra := bodyHeight - 4 - 17
 	for i := 0; i < extra; i++ {
 		p := 1 + i%4
 		if i%3 == 0 && m.focusPanel >= panelEconomy && m.focusPanel <= panelAutomation {
@@ -68,6 +75,11 @@ func (m Model) workspaceView() string {
 		if len(rows) == 0 {
 			rows, start, end, selected = []string{"No entries."}, 0, 1, -1
 		}
+		if id == panelEconomy && m.state.Corp == nil && m.economyTab == economyInstalled {
+			for i := range rows {
+				rows[i] = t.muted.Render(rows[i])
+			}
+		}
 		c.put(r, t.frame(title, r, rows[start:end], selected-start, m.focusPanel == id, footer))
 	}
 	title, body := m.workspaceDetail()
@@ -96,7 +108,11 @@ func (m Model) workspaceView() string {
 	if status == "" {
 		status = "NETRISE // " + strings.ToUpper(string(m.state.Faction)) + "   Select a panel with 0-6 or Tab."
 	}
-	c.put(panelRect{0, l.footerY + 1, m.width, 1}, t.muted.Render(fitCells(status, m.width)))
+	statusStyle := t.muted
+	if m.statusError {
+		status, statusStyle = "ERROR: "+status, t.failure
+	}
+	c.put(panelRect{0, l.footerY + 1, m.width, 1}, statusStyle.Render(fitCells(status, m.width)))
 	c.put(panelRect{0, l.footerY + 2, m.width, 1}, t.hint.Render(m.workspaceActionLine()))
 	return strings.Join(c.rows, "\n")
 }
@@ -114,9 +130,10 @@ func (m Model) workspaceList(id int) (string, []string, int) {
 	switch id {
 	case panelStatus:
 		if corp != nil {
-			return "[1]─Status", []string{fmt.Sprintf("CORP  %s CAP  ICE %d/%d", corp.Capital, corp.ICE, corp.ICECapacity)}, -1
+			margin := max(int64(0), m.engine.CorporationGrossRate(m.state)-m.engine.CorporationUpkeepRate(m.state))
+			return "[1]─Status", []string{fmt.Sprintf("CAPITAL %s (+%d/s net)", corp.Capital, margin), fmt.Sprintf("COMPUTE %s (+2/s)", corp.Compute), fmt.Sprintf("ICE %d/%d  REP %d%%  EXP %d%%", corp.ICE, corp.ICECapacity, corp.ReputationBP/100, corp.ExposureBP/100)}, -1
 		}
-		return "[1]─Status", []string{fmt.Sprintf("RUNNER  %s CR  %d/%d bots", m.state.Resources.Credits, m.state.Resources.Bots, m.state.Resources.BotCapacity)}, -1
+		return "[1]─Status", []string{fmt.Sprintf("CREDITS %s (%s)", m.state.Resources.Credits, m.workspaceCreditProduction()), fmt.Sprintf("COMPUTE %s (+%d/s)", m.state.Resources.Compute, m.engine.ComputeRate(m.state)), fmt.Sprintf("BOTS %d/%d DATA %s/%d", m.state.Resources.Bots, m.state.Resources.BotCapacity, m.state.Resources.Data, m.state.Resources.DataCapacity)}, -1
 	case panelEconomy:
 		if corp != nil {
 			for _, a := range m.engine.Catalog.CorpAssets {
@@ -124,20 +141,22 @@ func (m Model) workspaceList(id int) (string, []string, int) {
 			}
 			return "[2]─Assets", rows, m.selectedAsset
 		}
-		if m.hardwareTab {
+		if m.economyTab == economyHardware {
 			for _, g := range m.engine.Catalog.Generators {
-				rows = append(rows, fmt.Sprintf("%s  %d CR", g.Name, m.engine.GeneratorCost(m.state, g.ID)))
+				rows = append(rows, fmt.Sprintf("%s x%d  %d CR", g.Name, m.ownedHardware(g.ID), m.engine.GeneratorCost(m.state, g.ID)))
 			}
-			return "[2]─Hardware | Upgrades", rows, m.selectedGenerator
+			return m.workspaceEconomyTitle(), rows, m.selectedGenerator
 		}
-		for _, u := range m.engine.Catalog.Upgrades {
-			state := fmt.Sprintf("%d CR", u.Cost)
-			if hasUpgrade(m.state, u.ID) {
-				state = "installed"
+		if m.economyTab == economyInstalled {
+			for _, entry := range m.workspaceInventory() {
+				rows = append(rows, entry.label)
 			}
-			rows = append(rows, u.Name+"  "+state)
+			return m.workspaceEconomyTitle(), rows, m.selectedInstalled
 		}
-		return "[2]─Upgrades | Hardware", rows, m.selectedUpgrade
+		for _, u := range m.workspaceUpgrades(false) {
+			rows = append(rows, fmt.Sprintf("%s  %d CR", u.Name, u.Cost))
+		}
+		return m.workspaceEconomyTitle(), rows, m.selectedUpgrade
 	case panelTargets:
 		if corp != nil {
 			for i, market := range m.engine.Catalog.CorpMarkets {
@@ -171,7 +190,7 @@ func (m Model) workspaceList(id int) (string, []string, int) {
 			}
 			return "[4]─R&D", rows, m.selectedCorpResearch
 		}
-		for _, n := range m.engine.Catalog.Research {
+		for _, n := range m.workspaceResearchNodes() {
 			state := fmt.Sprintf("%d data", m.engine.ResearchCost(m.state, n.CostData))
 			if hasResearch(m.state, n.ID) {
 				state = "complete"
@@ -246,7 +265,7 @@ func (m Model) workspaceOverview() string {
 		return fmt.Sprintf("NETRISE // CORPORATION\n\nBuild a profitable information business and protect its assets.\n\nCapital     %s\nGross       +%d/tick\nUpkeep      -%d/tick\nCompute     %s (+2/s)\nResearch    %s\nICE         %d/%d\nReputation  %d%%\nExposure    %d%%\n\nASSETS\n%s\n\n%s\n\n[b] hosting  [s] security  [a] archive  [i] buy ICE\n[d] R&D  [m] expand market  [v] economic report\n[r] repair  [p] restructuring\n\n%s", c.Capital, m.engine.CorporationGrossRate(m.state), m.engine.CorporationUpkeepRate(m.state), c.Compute, c.Research, c.ICE, c.ICECapacity, c.ReputationBP/100, c.ExposureBP/100, m.corpAssetDetails(), m.corpIncursionSummary(), m.offlineLine())
 	}
 	r := m.state.Resources
-	return fmt.Sprintf("NETRISE // RUNNER\n\nBuild your network. Prepare a breach. Extract data.\n\nCredits   %s\nCompute   %s (+%d/s)\nBots      %d/%d\nDATA %s/%d\nHeat      %d%%\n\n[c] contract: +10 credits\n[u] compiler: unlock fabrication for 75 credits\n[f] fabricate: 10 compute + 2 credits per bot\n[b] rig: increase compute production\n\nOPERATIONS\n%s\nFabrication: %s\n%s\n\n%s\n\n%s", r.Credits, r.Compute, m.engine.ComputeRate(m.state), r.Bots, r.BotCapacity, r.Data, r.DataCapacity, m.state.HeatBP/100, m.reconLine(), fabricationStatus(m.state), m.automationSummary(), m.progressionSummary(), m.offlineLine())
+	return fmt.Sprintf("NETRISE // RUNNER\n\nBuild your network. Prepare a breach. Extract data.\n\nCredits   %s (%s)\nCompute   %s (+%d/s)\nBots      %d/%d\nDATA %s/%d\nHeat      %d%%\n\n[c] contract: +10 credits manually\nAutomatic credits: buy Autodialer in [2], then enable contracts in [5].\nPayments arrive in bursts and stop at the configured budget.\n[u] compiler: unlock fabrication for 75 credits\n[f] fabricate: 10 compute + 2 credits per bot\n[b] rig: increase compute production\n\nOPERATIONS\n%s\nFabrication: %s\n%s\n\n%s\n\n%s", r.Credits, m.workspaceCreditProduction(), r.Compute, m.engine.ComputeRate(m.state), r.Bots, r.BotCapacity, r.Data, r.DataCapacity, m.state.HeatBP/100, m.reconLine(), fabricationStatus(m.state), m.automationSummary(), m.progressionSummary(), m.offlineLine())
 }
 
 func (m Model) workspaceEconomyDetail() (string, string) {
@@ -257,17 +276,27 @@ func (m Model) workspaceEconomyDetail() (string, string) {
 		a := m.engine.Catalog.CorpAssets[m.selectedAsset]
 		return a.Name, fmt.Sprintf("BUILD ASSET\n\n%s\n\nCost          %d capital\nRevenue       +%d/tick\nUpkeep        -%d/tick\nIntegrity     %d\nICE capacity  +%d\n\nYou have %s capital.\n\n[enter] build selected asset\n[r] repair damaged asset\n\n%s", a.Name, a.CostCapital, a.CapitalPerTick, a.UpkeepPerTick, a.Integrity, a.ICECapacityBonus, m.state.Corp.Capital, m.corpAssetDetails())
 	}
-	if m.hardwareTab {
+	if m.economyTab == economyHardware {
 		if m.selectedGenerator >= len(m.engine.Catalog.Generators) {
 			return "Hardware", "No hardware in catalog."
 		}
 		g := m.engine.Catalog.Generators[m.selectedGenerator]
-		return g.Name, fmt.Sprintf("HARDWARE\n\n%s\n\nNext cost     %d credits\nCompute       +%d/s\nBot capacity  +%d\nData capacity +%d\n\nYou have %s credits.\n\n[enter] buy hardware\nUse the [ and ] keys to switch Upgrades / Hardware.", g.Name, m.engine.GeneratorCost(m.state, g.ID), g.ComputePerSecond, g.BotCapacity, g.DataCapacity, m.state.Resources.Credits)
+		return g.Name, fmt.Sprintf("HARDWARE\n\n%s\n\nOwned         %d\nNext cost     %d credits\nPer unit:\nCompute       +%d/s\nBot capacity  +%d\nData capacity +%d\n\nYou have %s credits.\n\n[enter] buy another unit\nLeft/Right, [ / ] or H: switch tabs.\nOwned hardware is also tracked in Installed.", g.Name, m.ownedHardware(g.ID), m.engine.GeneratorCost(m.state, g.ID), g.ComputePerSecond, g.BotCapacity, g.DataCapacity, m.state.Resources.Credits)
 	}
-	if m.selectedUpgrade >= len(m.engine.Catalog.Upgrades) {
-		return "Upgrades", "No upgrades in catalog."
+	if m.economyTab == economyInstalled {
+		entries := m.workspaceInventory()
+		if m.selectedInstalled >= len(entries) {
+			return "Installed inventory", "No equipment or technologies acquired yet.\n\nPurchased upgrades, owned hardware and completed research appear here.\nLeft/Right, [ / ] or H: switch tabs."
+		}
+		e := entries[m.selectedInstalled]
+		return "Installed inventory", e.body + "\n\nRead-only inventory. Effects are already active.\nLeft/Right, [ / ] or H: switch tabs."
 	}
-	u := m.engine.Catalog.Upgrades[m.selectedUpgrade]
+	upgrades := m.workspaceUpgrades(false)
+	selected := m.selectedUpgrade
+	if selected >= len(upgrades) {
+		return "Upgrades", "No upgrades left to buy.\n\nOwned upgrades are in Installed.\nUse Left/Right, [ / ] or H to switch tabs."
+	}
+	u := upgrades[selected]
 	state := "AVAILABLE"
 	if hasUpgrade(m.state, u.ID) {
 		state = "INSTALLED"
@@ -278,7 +307,116 @@ func (m Model) workspaceEconomyDetail() (string, string) {
 	if effect == "" {
 		effect = u.Description
 	}
-	return u.Name, fmt.Sprintf("UPGRADE\n\n%s\n\n%s\n\nCost    %d credits\nWallet  %s credits\nStatus  %s\n\nEffect\n%s\n\n[enter] purchase selected upgrade\nUse the [ and ] keys to switch Upgrades / Hardware.", u.Name, u.Description, u.Cost, m.state.Resources.Credits, state, effect)
+	action := "[enter] purchase selected upgrade"
+	return u.Name, fmt.Sprintf("UPGRADE\n\n%s\n\n%s\n\nCost    %d credits\nWallet  %s credits\nStatus  %s\n\nEffect\n%s\n\n%s\nLeft/Right, [ / ] or H: switch Upgrades / Hardware / Installed.", u.Name, u.Description, u.Cost, m.state.Resources.Credits, state, effect, action)
+}
+
+func (m Model) workspaceUpgrades(installed bool) []content.Upgrade {
+	var upgrades []content.Upgrade
+	for _, u := range m.engine.Catalog.Upgrades {
+		if hasUpgrade(m.state, u.ID) == installed {
+			upgrades = append(upgrades, u)
+		}
+	}
+	return upgrades
+}
+
+func (m *Model) syncUpgradeSelection() {
+	m.selectedUpgrade = min(max(0, m.selectedUpgrade), max(0, len(m.workspaceUpgrades(false))-1))
+	m.selectedInstalled = min(max(0, m.selectedInstalled), max(0, len(m.workspaceInventory())-1))
+	m.selectedResearch = min(max(0, m.selectedResearch), max(0, len(m.workspaceResearchNodes())-1))
+}
+
+// The compact fallback uses unfiltered catalog indices. Preserve the selected
+// item, rather than its row number, when crossing the workspace size threshold.
+func (m *Model) remapCatalogSelections(fromWorkspace bool) {
+	upgrades, research := m.workspaceUpgrades(false), m.workspaceResearchNodes()
+	var allUpgrades, shopUpgrades, allResearch, shopResearch []string
+	for _, u := range m.engine.Catalog.Upgrades {
+		allUpgrades = append(allUpgrades, u.ID)
+	}
+	for _, u := range upgrades {
+		shopUpgrades = append(shopUpgrades, u.ID)
+	}
+	for _, n := range m.engine.Catalog.Research {
+		allResearch = append(allResearch, n.ID)
+	}
+	for _, n := range research {
+		shopResearch = append(shopResearch, n.ID)
+	}
+	remap := func(selected int, all, shop []string) int {
+		from, to := all, shop
+		if fromWorkspace {
+			from, to = shop, all
+		}
+		if selected >= 0 && selected < len(from) {
+			for i, id := range to {
+				if id == from[selected] {
+					return i
+				}
+			}
+		}
+		return 0
+	}
+	m.selectedUpgrade = remap(m.selectedUpgrade, allUpgrades, shopUpgrades)
+	m.selectedResearch = remap(m.selectedResearch, allResearch, shopResearch)
+}
+
+type inventoryEntry struct{ label, body string }
+
+func (m Model) ownedHardware(id string) int64 {
+	for _, g := range m.state.Generators {
+		if g.ID == id {
+			return g.Count
+		}
+	}
+	return 0
+}
+
+// Inventory is derived from the save state, never a second ownership ledger.
+func (m Model) workspaceInventory() []inventoryEntry {
+	var entries []inventoryEntry
+	for _, u := range m.workspaceUpgrades(true) {
+		body := fmt.Sprintf("INSTALLED UPGRADE\n\n%s\n\n%s", u.Name, u.Description)
+		if effect := upgradeEffectText(u.Effects); effect != "" {
+			body += "\n\nEffect\n" + effect
+		}
+		entries = append(entries, inventoryEntry{u.Name + " [upgrade]", body})
+	}
+	for _, g := range m.engine.Catalog.Generators {
+		if count := m.ownedHardware(g.ID); count > 0 {
+			entries = append(entries, inventoryEntry{fmt.Sprintf("%s x%d [HW]", g.Name, count), fmt.Sprintf("OWNED HARDWARE\n\n%s\n\nQuantity %d\nPer unit:\nCompute +%d/s\nBot capacity +%d\nData capacity +%d", g.Name, count, g.ComputePerSecond, g.BotCapacity, g.DataCapacity)})
+		}
+	}
+	for _, n := range m.engine.Catalog.Research {
+		if hasResearch(m.state, n.ID) {
+			entries = append(entries, inventoryEntry{n.Name + " [tech]", fmt.Sprintf("COMPLETED TECHNOLOGY\n\n%s\n\n%s\n\nEffect\n%s", n.Name, n.Description, researchEffectText(n.Effects))})
+		}
+	}
+	return entries
+}
+
+func (m Model) workspaceResearchNodes() []content.ResearchNode {
+	var nodes []content.ResearchNode
+	for _, n := range m.engine.Catalog.Research {
+		if !hasResearch(m.state, n.ID) {
+			nodes = append(nodes, n)
+		}
+	}
+	return nodes
+}
+
+func (m Model) workspaceEconomyTitle() string {
+	names := []string{"Upgrades", "Hardware", "Installed"}
+	return "[2]─" + strings.Join([]string{names[m.economyTab], names[(m.economyTab+1)%3], names[(m.economyTab+2)%3]}, " | ")
+}
+
+func (m Model) workspaceCreditProduction() string {
+	credits, interval := m.engine.ContractProduction(m.state)
+	if credits == 0 {
+		return "+0/s"
+	}
+	return fmt.Sprintf("+%d/%ds", credits, interval)
 }
 
 func (m Model) workspaceTargetDetail() (string, string) {
@@ -315,10 +453,11 @@ func (m Model) workspaceResearchDetail() (string, string) {
 		n := m.engine.Catalog.CorpResearch[m.selectedCorpResearch]
 		return n.Name, fmt.Sprintf("CORPORATION R&D\n\n%s\n\n%s\n\nResearch %s/%d\n\n[d] study: 200 capital for 10 research\nTechnologies complete automatically at their threshold.\n\nAutomated R&D also consumes 1 compute per study.\n[5] configure R&D budget and compute reserve", n.Name, n.Description, c.Research, n.Threshold)
 	}
-	if m.selectedResearch >= len(m.engine.Catalog.Research) {
-		return "Research", "No research nodes in catalog."
+	nodes := m.workspaceResearchNodes()
+	if m.selectedResearch >= len(nodes) {
+		return "Research", "No technologies left to research.\nCompleted technologies are in [2] Installed."
 	}
-	n := m.engine.Catalog.Research[m.selectedResearch]
+	n := nodes[m.selectedResearch]
 	prerequisites := missingResearchPrerequisites(m.state, n.Prerequisites)
 	if prerequisites == "" {
 		prerequisites = "all satisfied"
@@ -362,5 +501,5 @@ func fabricationStatus(s game.State) string {
 }
 
 func (m Model) workspaceHelp() string {
-	return "PANELS\n\n[1] Status  [2] Upgrades/Assets  [3] Targets/Markets\n[4] Research  [5] Automation/Policies  [6] Command log\n[0] Main details\n\nTab / Shift+Tab move focus. Arrow keys or j/k select an item.\nEnter buys the selected item or opens target preflight.\nClick a panel or a list row to focus/select it.\nMouse wheel scrolls the panel under the pointer.\nPgUp/PgDn scroll long details and command log.\n\nRunner: c contract, u compiler, f fabricate, b rig, i recon.\nCorporation: b hosting, s security, a archive, i ICE, d R&D.\n\nIn preflight: +/- commitment, 1/2/3 doctrine, Enter launch.\nIn battle: Space pause, 1/2/4 playback speed in main panel.\nRunner: r reinforce once, w withdraw.\nCorporation: e reserve ICE, x isolate asset.\n\nh progression guide | S accessibility | p prestige | q save and quit\n\nEsc returns to the selected panel."
+	return "PANELS\n\n[1] Status  [2] Upgrades/Assets  [3] Targets/Markets\n[4] Research  [5] Automation/Policies  [6] Command log\n[0] Main details\n\nTab / Shift+Tab move focus. Up/Down or j/k select an item.\nIn Runner panel [2], Left/Right, [ / ] or H switch tabs:\nUpgrades (shop), Hardware (repeatable), Installed (inventory).\nInstalled tracks owned upgrades, hardware and technologies.\nEnter buys the selected item or opens target preflight.\nInstalled is read-only; completed research leaves the shop.\nClick a panel or a list row to focus/select it.\nMouse wheel scrolls the panel under the pointer.\nPgUp/PgDn scroll long details and command log.\n\nStatus always shows current resources and production.\nCompute grows automatically; credits require Autodialer\nand enabled contracts in [5]. Payments stop at the budget.\nCorporation net capital rate is before optional policy spending.\n\nRunner: c contract, u compiler, f fabricate, b rig, i recon.\nCorporation: b hosting, s security, a archive, i ICE, d R&D.\n\nIn preflight: +/- commitment, 1/2/3 doctrine, Enter launch.\nIn battle: Space pause, 1/2/4 playback speed in main panel.\nRunner: r reinforce once, w withdraw.\nCorporation: e reserve ICE, x isolate asset.\n\nh progression guide | S accessibility | p prestige | q save and quit\n\nEsc returns to the selected panel."
 }

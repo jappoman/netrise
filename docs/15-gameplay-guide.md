@@ -17,6 +17,28 @@ Le due campagne usano lo stesso motore di simulazione, ma hanno risorse,
 decisioni e obiettivi diversi. Non si combatte contro altri giocatori e non si
 eseguono intrusioni reali: tutti gli attacchi sono simulazioni fictionali.
 
+### Orientarsi nella UI a pannelli
+
+Da 80×24 in su, lo **Status** mostra sempre risorse e produzione, anche mentre
+compri o prepari operazioni. Il compute cresce automaticamente; i crediti
+automatici richiedono **Autodialer** e la policy contratti attiva nel pannello
+`5`. `+10/4s` significa un pagamento di 10 crediti ogni 4 secondi logici,
+non un pagamento ogni secondo. L'automazione si ferma al budget configurato.
+
+Premi `2` per selezionare il pannello economia, poi **←/→**, `[`/`]` oppure
+`H` per cambiare scheda nello stesso pannello:
+
+- **Upgrades**: solo upgrade che non possiedi ancora.
+- **Hardware**: quantità posseduta e costo della prossima unità; acquisti ripetibili.
+- **Installed**: inventario in sola lettura di upgrade, hardware e tecnologie
+  completate, con i loro effetti. Gli upgrade comprati e le ricerche concluse
+  spariscono dagli elenchi degli acquistabili, ma rimangono qui anche riaprendo
+  il salvataggio.
+
+`Tab` cambia invece **pannello**. `↑/↓` selezionano una voce e `Invio` esegue
+l'azione indicata nella barra in basso; nell'inventario non acquista nulla.
+Gli errori sono rossi e hanno il prefisso `ERROR:` anche senza colori.
+
 ## 1. Come si svolge una partita
 
 La partita è una sequenza di comandi del giocatore e tick simulati.

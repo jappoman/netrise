@@ -14,6 +14,56 @@ func catalog() content.Catalog {
 	return content.Catalog{SchemaVersion: 1, Generators: []content.Generator{{ID: "rig", Name: "Rig", Cost: 50, ComputePerSecond: 1}}, Upgrades: []content.Upgrade{{ID: "u", Cost: 10}, {ID: "secondhand_compiler", Name: "Compiler", Cost: 75}, {ID: "street_contacts", Name: "Contacts", Cost: 150}}, Research: []content.ResearchNode{{ID: "hardware", Name: "Hardware", CostData: 10}, {ID: "intrusion", Name: "Intrusion", CostData: 20, Prerequisites: []string{"hardware"}}}, Targets: []content.Target{{ID: "target", Name: "Target", Reachable: true, Layers: []content.Layer{{Integrity: 20, ICE: 1, Counter: 0}, {Integrity: 15, ICE: 1, Counter: 0}}, LootCredits: 5, LootData: 2, TimeLimit: 30, ReconCost: 10, ReconTicks: 15, IntelGain: 50}}}
 }
 
+func TestContractProductionQuoteMatchesPayoutAndCadence(t *testing.T) {
+	c := catalog()
+	c.Research = append(c.Research, content.ResearchNode{ID: "script", Effects: content.ResearchEffects{AutomationIntervalReduction: 1}})
+	e := New(c, 17)
+	for _, tc := range []struct {
+		name             string
+		enabled          bool
+		budget, earned   int64
+		research         bool
+		payout, interval int64
+	}{
+		{"disabled", false, 100, 0, false, 0, 0},
+		{"default budget", true, 0, 0, false, 10, 4},
+		{"regular", true, 100, 0, false, 10, 4},
+		{"partial last payout", true, 15, 10, false, 5, 4},
+		{"exhausted", true, 15, 15, false, 0, 0},
+		{"research cadence", true, 100, 0, true, 10, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewState(17)
+			s.Automation.Contracts, s.Automation.ContractBudget, s.Automation.ContractEarned = tc.enabled, tc.budget, tc.earned
+			if tc.research {
+				s.Research = []string{"script"}
+			}
+			before, _ := json.Marshal(s)
+			payout, interval := e.ContractProduction(s)
+			after, _ := json.Marshal(s)
+			if string(before) != string(after) {
+				t.Fatal("production quote mutated state")
+			}
+			if payout != tc.payout || interval != tc.interval {
+				t.Fatalf("quote (%d,%d), want (%d,%d)", payout, interval, tc.payout, tc.interval)
+			}
+			if interval > 0 {
+				next := e.Advance(s, interval-1)
+				if next.Resources.Credits != s.Resources.Credits {
+					t.Fatal("payout happened before cadence")
+				}
+				next = e.Advance(next, 1)
+				if next.Resources.Credits-s.Resources.Credits != mathx.New(payout) {
+					t.Fatal("quote differs from actual payout")
+				}
+			}
+		})
+	}
+	if payout, interval := e.ContractProduction(NewCorporationState(17)); payout != 0 || interval != 0 {
+		t.Fatal("Runner contracts quoted for Corporation")
+	}
+}
+
 func TestGeneratorCostQuoteMatchesPurchaseWithoutMutatingState(t *testing.T) {
 	e := New(catalog(), 17)
 	s := NewState(17)

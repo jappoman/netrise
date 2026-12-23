@@ -1618,6 +1618,25 @@ func (e *Engine) automationInterval(s game.State) int64 {
 	}
 	return interval
 }
+
+// ContractProduction returns the next safe contract payout and its cadence in
+// logical seconds. Contracts pay in bursts; they are not continuous income.
+// Disabled or exhausted policies have no production. This mirrors the active
+// automation budget checks without changing the state.
+func (e *Engine) ContractProduction(s game.State) (credits, interval int64) {
+	if s.Faction != game.Runner || !s.Automation.Contracts {
+		return 0, 0
+	}
+	budget := s.Automation.ContractBudget
+	if budget <= 0 {
+		budget = DefaultAutomationBudget
+	}
+	remaining := budget - s.Automation.ContractEarned
+	if remaining <= 0 {
+		return 0, 0
+	}
+	return minInt64(10, remaining), e.automationInterval(s)
+}
 func generatorCount(s game.State, id string) int64 {
 	for _, g := range s.Generators {
 		if g.ID == id {

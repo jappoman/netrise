@@ -125,7 +125,7 @@ Completed frames never pass through the legacy text wrapping renderer.
 At 80x24 and above, the persistent panels are:
 
 - `[1]` Status;
-- `[2]` Upgrades/Hardware for Runner or Assets for Corporation;
+- `[2]` Upgrades/Hardware/Installed for Runner or Assets for Corporation;
 - `[3]` Targets or Markets;
 - `[4]` Research or Corporation R&D;
 - `[5]` Automation or Corporation Policies;
@@ -134,7 +134,12 @@ At 80x24 and above, the persistent panels are:
 
 `Tab`/`Shift+Tab` cycle focus; digits focus their corresponding frame.
 Arrows or `j/k` move the selected row, and `Enter` acts on that exact item.
-`H` or `[`/`]` switch the Runner economy list between upgrades and hardware.
+Focus `[2]`, then use `Left`/`Right`, `H` or `[`/`]` to cycle its tabs.
+Upgrades contains only unowned upgrades. Hardware supports repeat purchases
+and displays owned quantities alongside the next unit price. Installed is a
+read-only inventory of purchased upgrades, hardware quantities and completed
+technologies, with effect details; its unselected rows use muted text.
+Completed Runner technologies leave the Research purchase list as well.
 `PgUp`/`PgDn` scroll long details or the command log. Mouse clicks and wheel
 events use viewport coordinates, including scrolled lists after a resize.
 During preflight, digits `1/2/3` select doctrines when the main panel is focused;
@@ -146,3 +151,13 @@ ASCII frame glyphs rather than substituting question marks into Unicode
 borders. `NO_COLOR=1` removes styling and retains a visible focus/selection
 marker. High contrast supplies a white focus border and a white selected-row
 background. Terminal background colors are inherited from the host.
+
+Status permanently reserves three content rows for resource stocks and live
+production, even while another panel is focused. Runner compute is automatic
+from the start. Credits display `+0/s` until the Autodialer contract policy is
+enabled, then the actual burst payout/cadence (normally `+10/4s`), and return
+to zero when its finite budget is exhausted. This does not change balance.
+Corporation net capital is gross minus upkeep, before optional policy spends.
+Command/save failures use a red, bold `ERROR:` status, with a bright red
+high-contrast variant and a textual marker under `NO_COLOR`. Background events
+do not erase an outstanding error; the next successful user action clears it.
