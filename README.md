@@ -49,6 +49,7 @@ The game runs as a **native terminal user interface (TUI)** on real terminals (B
 | [docs/13-playtest-checklist.md](docs/13-playtest-checklist.md) | Reproducible local Runner/Corporation playtesting |
 | [CHANGELOG.md](CHANGELOG.md) | Development milestone and release verification notes |
 | [docs/14-handoff.md](docs/14-handoff.md) | Current verified state and resume instructions |
+| [docs/15-gameplay-guide.md](docs/15-gameplay-guide.md) | Complete player-facing explanation of resources, loops and progression |
 
 ## Implementation posture
 
