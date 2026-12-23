@@ -40,7 +40,14 @@ type Model struct {
 	paused           bool
 	playbackSpeed    int64
 	archiveOffset    int
+	focusPanel       int
 }
+
+const (
+	focusNavigation = iota
+	focusMain
+	focusInspector
+)
 
 func New(s game.State, e *sim.Engine, dataDir string) Model {
 	return Model{state: s, engine: e, dataDir: dataDir, screen: "overview", doctrine: game.Balanced, commitmentPct: 75, automationBudget: sim.DefaultAutomationBudget, playbackSpeed: 1}
@@ -102,6 +109,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if v.String() == "?" {
 			m.screen = "help"
 			return m, nil
+		}
+		if v.String() == "tab" || v.String() == "shift+tab" {
+			if v.String() == "tab" {
+				m.focusPanel = (m.focusPanel + 1) % 3
+			} else {
+				m.focusPanel = (m.focusPanel + 2) % 3
+			}
+			return m, nil
+		}
+		if m.wideWorkspace() && m.focusPanel == focusNavigation {
+			if m.navigateWorkspace(v.String()) {
+				return m, nil
+			}
 		}
 		if m.screen == "tutorial" {
 			if v.String() == "esc" || v.String() == "o" || v.String() == "h" {
@@ -412,6 +432,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 func (m Model) View() tea.View {
+	if m.wideWorkspace() {
+		return m.terminalView(m.workspaceView())
+	}
 	if m.screen == "battle" {
 		if m.compact() {
 			return m.terminalView(m.compactBattleView())

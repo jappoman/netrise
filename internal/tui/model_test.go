@@ -70,6 +70,29 @@ func TestPlayerViewFillsTerminalHeightAndShowsWindowActions(t *testing.T) {
 	}
 }
 
+func TestWideWorkspaceUsesPersistentPanelsAndFocusNavigation(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	m := New(sim.NewState(23), sim.New(content.Catalog{SchemaVersion: 1}, 23), "")
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 32})
+	m = updated.(Model)
+	view := m.View().Content
+	for _, expected := range []string{"NAVIGATION", "OVERVIEW", "INSPECTOR", "CREDITS", "TAB focus", "CLICK [key] ACTIONS"} {
+		if !strings.Contains(view, expected) {
+			t.Fatalf("wide workspace omitted %q: %s", expected, view)
+		}
+	}
+	updated, _ = m.Update(tea.KeyPressMsg(tea.Key{Text: "tab", Code: tea.KeyTab}))
+	m = updated.(Model)
+	if m.focusPanel != focusMain {
+		t.Fatalf("tab did not move focus to main panel: %d", m.focusPanel)
+	}
+	updated, _ = m.Update(tea.KeyPressMsg(tea.Key{Text: "1", Code: '1'}))
+	m = updated.(Model)
+	if m.screen != "overview" {
+		t.Fatalf("navigation key changed screen outside navigation focus: %q", m.screen)
+	}
+}
+
 func TestMouseClickUsesVisibleActionRail(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	m := New(sim.NewState(2), sim.New(content.Catalog{SchemaVersion: 1}, 2), "")
