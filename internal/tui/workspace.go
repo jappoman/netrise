@@ -1,81 +1,357 @@
 package tui
 
 import (
-	"charm.land/lipgloss/v2"
 	"fmt"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/jappoman/netrise/internal/game"
 	"github.com/jappoman/netrise/internal/mathx"
-	"strings"
 )
 
-// wideWorkspace is the lazygit/lazydocker-like shell. The compact renderer is
-// intentionally retained for small terminals because a three-column layout is
-// less usable than a focused single pane below the 80x24 target.
-func (m Model) wideWorkspace() bool {
-	return m.width >= 100 && m.height >= 28
+const (
+	panelMain = iota
+	panelStatus
+	panelEconomy
+	panelTargets
+	panelResearch
+	panelAutomation
+	panelLog
+)
+
+type workspaceLayout struct {
+	rects   [7]panelRect
+	footerY int
+}
+
+func (m Model) wideWorkspace() bool { return m.width >= 80 && m.height >= 24 }
+
+// Every cell belongs to a bounded panel or a reserved footer row. The focused
+// list expands on short terminals, retaining the other panels' title bars.
+func (m Model) workspaceLayout() workspaceLayout {
+	l := workspaceLayout{footerY: m.height - 3}
+	sideWidth := max(26, m.width/3)
+	bodyHeight := l.footerY
+	logHeight := min(8, max(5, bodyHeight/4))
+	l.rects[panelMain] = panelRect{sideWidth + 1, 0, m.width - sideWidth - 1, bodyHeight - logHeight - 1}
+	l.rects[panelLog] = panelRect{sideWidth + 1, bodyHeight - logHeight, m.width - sideWidth - 1, logHeight}
+	heights := [5]int{3, 3, 3, 3, 3}
+	extra := bodyHeight - 4 - 15
+	for i := 0; i < extra; i++ {
+		p := 1 + i%4
+		if i%3 == 0 && m.focusPanel >= panelEconomy && m.focusPanel <= panelAutomation {
+			p = m.focusPanel - 1
+		}
+		heights[p]++
+	}
+	y := 0
+	for i, h := range heights {
+		l.rects[i+1] = panelRect{0, y, sideWidth, h}
+		y += h + 1
+	}
+	return l
 }
 
 func (m Model) workspaceView() string {
-	width, height := m.width, m.height
-	if width <= 0 {
-		width = 110
+	l := m.workspaceLayout()
+	t := newPanelTheme(m.state.Faction)
+	c := newPanelCanvas(m.width, m.height)
+	for id := panelStatus; id <= panelAutomation; id++ {
+		r := l.rects[id]
+		title, rows, selected := m.workspaceList(id)
+		start, end := listWindow(len(rows), selected, r.height-2)
+		footer := ""
+		if id != panelStatus {
+			footer = listFooter(selected, len(rows))
+		}
+		if len(rows) == 0 {
+			rows, start, end, selected = []string{"No entries."}, 0, 1, -1
+		}
+		c.put(r, t.frame(title, r, rows[start:end], selected-start, m.focusPanel == id, footer))
 	}
-	if height <= 0 {
-		height = 32
+	title, body := m.workspaceDetail()
+	r := l.rects[panelMain]
+	lines := strings.Split(ansi.Wrap(body, r.width-2, ""), "\n")
+	offset := min(max(0, m.mainOffset), max(0, len(lines)-(r.height-2)))
+	footer := ""
+	if len(lines) > r.height-2 {
+		footer = fmt.Sprintf("%d-%d/%d  PgUp/PgDn", offset+1, min(len(lines), offset+r.height-2), len(lines))
 	}
-
-	accent, secondary, warning, muted := tuiTheme()
-	leftWidth := width / 3
-	if leftWidth < 34 {
-		leftWidth = 34
+	c.put(r, t.frame("[0]─"+title, r, lines[offset:], -1, m.focusPanel == panelMain, footer))
+	r = l.rects[panelLog]
+	log := m.workspaceLogRows(r.width - 2)
+	end := max(0, len(log)-m.logOffset)
+	start := max(0, end-(r.height-2))
+	c.put(r, t.frame("[6]─Command log", r, log[start:end], -1, m.focusPanel == panelLog, ""))
+	hint := m.nextHint()
+	if m.state.Faction == game.Corporation {
+		hint = m.corpNextHint()
 	}
-	rightWidth := width - leftWidth - 1
-	contentHeight := height - 3
-	if contentHeight < 18 {
-		contentHeight = 18
+	if m.screen == "battle" {
+		hint = m.battleNextHint()
 	}
-	logHeight := 7
-	mainHeight := contentHeight - logHeight
-	if mainHeight < 10 {
-		mainHeight = 10
-	}
-
-	leftTop := (mainHeight * 42) / 100
-	leftMiddle := (mainHeight * 38) / 100
-	leftBottom := mainHeight - leftTop - leftMiddle
-	left := lipgloss.JoinVertical(lipgloss.Left,
-		workspaceBox("[1]-STATUS", m.workspaceStatusPanel(), leftWidth, leftTop, m.focusPanel == focusNavigation, secondary),
-		workspaceBox("[2]-QUEUE", m.workspaceQueuePanel(), leftWidth, leftMiddle, false, secondary),
-		workspaceBox("[3]-SELECTED", m.workspaceSelectedPanel(), leftWidth, leftBottom, false, secondary),
-	)
-	right := lipgloss.JoinVertical(lipgloss.Left,
-		workspaceBox("[0]-"+m.workspaceTitle(), m.workspaceMainBody(), rightWidth, mainHeight, m.focusPanel == focusMain, accent),
-		workspaceBox("COMMAND LOG", m.workspaceLogPanel(), rightWidth, logHeight, m.focusPanel == focusInspector, secondary),
-	)
-	columns := lipgloss.JoinHorizontal(lipgloss.Top, left, " ", right)
-
+	c.put(panelRect{0, l.footerY, m.width, 1}, t.muted.Render(fitCells("NEXT: "+hint, m.width)))
 	status := m.status
 	if status == "" {
-		status = "SYSTEM READY // deterministic simulation online"
+		status = "NETRISE // " + strings.ToUpper(string(m.state.Faction)) + "   Select a panel with 0-6 or Tab."
 	}
-	actions := m.workspaceActions()
-	footer := warning.Render("NEXT: ") + muted.Render(m.nextHint()) + "\n" + muted.Render(status) + "\n" + tuiRail("CLICK [key] ACTIONS   TAB focus   1 overview   2 operations   3 upgrades   4 research   5 automation   6 archive   ? help   q quit\n"+actions, width)
-	return columns + "\n" + footer
+	c.put(panelRect{0, l.footerY + 1, m.width, 1}, t.muted.Render(fitCells(status, m.width)))
+	c.put(panelRect{0, l.footerY + 2, m.width, 1}, t.hint.Render(m.workspaceActionLine()))
+	return strings.Join(c.rows, "\n")
 }
 
-func (m Model) workspaceStatusPanel() string {
-	if m.state.Faction == game.Corporation && m.state.Corp != nil {
-		c := m.state.Corp
-		return fmt.Sprintf("CAPITAL   %s\nRATE      +%d/tick\nCOMPUTE   %s\nICE       %d/%d\nRESEARCH  %s\nREP       %d%%\nEXPOSURE  %d%%\n\nNEXT\n%s", c.Capital, m.engine.CorporationGrossRate(m.state), c.Compute, c.ICE, c.ICECapacity, c.Research, c.ReputationBP/100, c.ExposureBP/100, m.corpNextHint())
-	}
-	return fmt.Sprintf("CREDITS   %s\nRATE      +%d/s compute\nCOMPUTE   %s\nBOTS      %d/%d\nDATA      %s/%d\nHEAT      %d%%\n\nNEXT\n%s", m.state.Resources.Credits, m.engine.ComputeRate(m.state), m.state.Resources.Compute, m.state.Resources.Bots, m.state.Resources.BotCapacity, m.state.Resources.Data, m.state.Resources.DataCapacity, m.state.HeatBP/100, m.nextHint())
+// Bypass text reflow at the final render boundary: panels are already sized.
+func (m Model) workspaceTerminalView() tea.View {
+	v := tea.NewView(m.workspaceView())
+	v.AltScreen, v.MouseMode = true, tea.MouseModeCellMotion
+	return v
 }
 
-func (m Model) workspaceQueuePanel() string {
-	if m.state.Faction == game.Corporation {
-		return fmt.Sprintf("ASSETS\n%s\n\n%s\n%s", m.corpAssetSummary(), m.corpMaintenanceSummary(), m.corpIncursionSummary())
+func (m Model) workspaceList(id int) (string, []string, int) {
+	corp := m.state.Corp
+	var rows []string
+	switch id {
+	case panelStatus:
+		if corp != nil {
+			return "[1]─Status", []string{fmt.Sprintf("CORP  %s CAP  ICE %d/%d", corp.Capital, corp.ICE, corp.ICECapacity)}, -1
+		}
+		return "[1]─Status", []string{fmt.Sprintf("RUNNER  %s CR  %d/%d bots", m.state.Resources.Credits, m.state.Resources.Bots, m.state.Resources.BotCapacity)}, -1
+	case panelEconomy:
+		if corp != nil {
+			for _, a := range m.engine.Catalog.CorpAssets {
+				rows = append(rows, fmt.Sprintf("%s  %d CAP", a.Name, a.CostCapital))
+			}
+			return "[2]─Assets", rows, m.selectedAsset
+		}
+		if m.hardwareTab {
+			for _, g := range m.engine.Catalog.Generators {
+				rows = append(rows, fmt.Sprintf("%s  %d CR", g.Name, m.engine.GeneratorCost(m.state, g.ID)))
+			}
+			return "[2]─Hardware | Upgrades", rows, m.selectedGenerator
+		}
+		for _, u := range m.engine.Catalog.Upgrades {
+			state := fmt.Sprintf("%d CR", u.Cost)
+			if hasUpgrade(m.state, u.ID) {
+				state = "installed"
+			}
+			rows = append(rows, u.Name+"  "+state)
+		}
+		return "[2]─Upgrades | Hardware", rows, m.selectedUpgrade
+	case panelTargets:
+		if corp != nil {
+			for i, market := range m.engine.Catalog.CorpMarkets {
+				state := fmt.Sprintf("%d CAP", market.CostCapital)
+				if int64(i) < corp.MarketTier {
+					state = "secured"
+				}
+				rows = append(rows, market.Name+"  "+state)
+			}
+			return "[3]─Markets", rows, m.selectedMarket
+		}
+		for _, target := range m.engine.Catalog.Targets {
+			state := "locked"
+			if targetAvailable(m.state, target) {
+				state = "ready"
+			}
+			if remaining := targetCooldown(m.state, target.ID); remaining > 0 {
+				state = fmt.Sprintf("wait %ds", remaining)
+			}
+			rows = append(rows, fmt.Sprintf("%-4s %-6s %s", target.ID, state, target.Name))
+		}
+		return "[3]─Targets", rows, m.selectedTarget
+	case panelResearch:
+		if corp != nil {
+			for _, n := range m.engine.Catalog.CorpResearch {
+				state := fmt.Sprintf("%s/%d", corp.Research, n.Threshold)
+				if containsID(corp.CompletedResearch, n.ID) {
+					state = "complete"
+				}
+				rows = append(rows, n.Name+"  "+state)
+			}
+			return "[4]─R&D", rows, m.selectedCorpResearch
+		}
+		for _, n := range m.engine.Catalog.Research {
+			state := fmt.Sprintf("%d data", m.engine.ResearchCost(m.state, n.CostData))
+			if hasResearch(m.state, n.ID) {
+				state = "complete"
+			} else if !researchPrerequisitesMet(m.state, n.Prerequisites) {
+				state = "locked"
+			}
+			rows = append(rows, n.Name+"  "+state)
+		}
+		return "[4]─Research", rows, m.selectedResearch
+	case panelAutomation:
+		if corp != nil {
+			return "[5]─Policies", []string{"Maintenance  " + automationState(corp.MaintenanceAuto), "R&D  " + automationState(corp.ResearchAuto), fmt.Sprintf("Compute reserve  %d", corp.ComputeReserve)}, m.automationPolicy
+		}
+		for _, policy := range []string{"contracts", "fabrication", "recon"} {
+			state, spent, budget := m.automationPolicyState(policy)
+			rows = append(rows, fmt.Sprintf("%s  %s  %d/%d", policy, state, spent, budget))
+		}
+		return "[5]─Automation", rows, m.automationPolicy
 	}
-	return fmt.Sprintf("RECON\n%s\n\nFABRICATION\n%s\n\nAUTOMATION\n%s", m.reconLine(), fabricationStatus(m.state), m.automationSummary())
+	return "", rows, 0
+}
+
+func (m Model) workspaceDetail() (string, string) {
+	if m.screen == "battle" {
+		return "Battle playback", cleanWorkspaceBody(m.battleView())
+	}
+	if m.screen == "result" {
+		return "Operation result", cleanWorkspaceBody(m.resultView())
+	}
+	if m.screen == "preflight" {
+		return "Preflight", cleanWorkspaceBody(m.preflightView())
+	}
+	if m.screen == "prestige" {
+		return "Identity Burn", cleanWorkspaceBody(m.prestigeView())
+	}
+	if m.screen == "restructure" {
+		return "Restructuring", cleanWorkspaceBody(m.restructureView())
+	}
+	if m.screen == "help" {
+		return "Help", m.workspaceHelp()
+	}
+	if m.screen == "tutorial" {
+		return "Progression guide", cleanWorkspaceBody(m.tutorialView())
+	}
+	if m.screen == "settings" {
+		return "Settings", cleanWorkspaceBody(m.settingsView())
+	}
+	if m.screen == "archive" {
+		return "Archive", strings.Join(m.workspaceLogRows(m.workspaceLayout().rects[panelMain].width-2), "\n")
+	}
+	if m.screen == "corp-report" {
+		return "Economic report", cleanWorkspaceBody(m.corpReportView())
+	}
+	switch m.screen {
+	case "upgrades", "hardware", "assets":
+		return m.workspaceEconomyDetail()
+	case "targets", "markets":
+		return m.workspaceTargetDetail()
+	case "research":
+		return m.workspaceResearchDetail()
+	case "automation":
+		if m.state.Corp != nil {
+			return "Corporation policies", cleanWorkspaceBody(m.corpMaintenanceView())
+		}
+		return "Automation", cleanWorkspaceBody(m.automationView())
+	}
+	return "Overview", m.workspaceOverview()
+}
+
+func (m Model) workspaceOverview() string {
+	if c := m.state.Corp; c != nil {
+		return fmt.Sprintf("NETRISE // CORPORATION\n\nBuild a profitable information business and protect its assets.\n\nCapital     %s\nGross       +%d/tick\nUpkeep      -%d/tick\nCompute     %s (+2/s)\nResearch    %s\nICE         %d/%d\nReputation  %d%%\nExposure    %d%%\n\nASSETS\n%s\n\n%s\n\n[b] hosting  [s] security  [a] archive  [i] buy ICE\n[d] R&D  [m] expand market  [v] economic report\n[r] repair  [p] restructuring\n\n%s", c.Capital, m.engine.CorporationGrossRate(m.state), m.engine.CorporationUpkeepRate(m.state), c.Compute, c.Research, c.ICE, c.ICECapacity, c.ReputationBP/100, c.ExposureBP/100, m.corpAssetDetails(), m.corpIncursionSummary(), m.offlineLine())
+	}
+	r := m.state.Resources
+	return fmt.Sprintf("NETRISE // RUNNER\n\nBuild your network. Prepare a breach. Extract data.\n\nCredits   %s\nCompute   %s (+%d/s)\nBots      %d/%d\nDATA %s/%d\nHeat      %d%%\n\n[c] contract: +10 credits\n[u] compiler: unlock fabrication for 75 credits\n[f] fabricate: 10 compute + 2 credits per bot\n[b] rig: increase compute production\n\nOPERATIONS\n%s\nFabrication: %s\n%s\n\n%s\n\n%s", r.Credits, r.Compute, m.engine.ComputeRate(m.state), r.Bots, r.BotCapacity, r.Data, r.DataCapacity, m.state.HeatBP/100, m.reconLine(), fabricationStatus(m.state), m.automationSummary(), m.progressionSummary(), m.offlineLine())
+}
+
+func (m Model) workspaceEconomyDetail() (string, string) {
+	if m.state.Corp != nil {
+		if m.selectedAsset >= len(m.engine.Catalog.CorpAssets) {
+			return "Assets", "No assets in catalog."
+		}
+		a := m.engine.Catalog.CorpAssets[m.selectedAsset]
+		return a.Name, fmt.Sprintf("BUILD ASSET\n\n%s\n\nCost          %d capital\nRevenue       +%d/tick\nUpkeep        -%d/tick\nIntegrity     %d\nICE capacity  +%d\n\nYou have %s capital.\n\n[enter] build selected asset\n[r] repair damaged asset\n\n%s", a.Name, a.CostCapital, a.CapitalPerTick, a.UpkeepPerTick, a.Integrity, a.ICECapacityBonus, m.state.Corp.Capital, m.corpAssetDetails())
+	}
+	if m.hardwareTab {
+		if m.selectedGenerator >= len(m.engine.Catalog.Generators) {
+			return "Hardware", "No hardware in catalog."
+		}
+		g := m.engine.Catalog.Generators[m.selectedGenerator]
+		return g.Name, fmt.Sprintf("HARDWARE\n\n%s\n\nNext cost     %d credits\nCompute       +%d/s\nBot capacity  +%d\nData capacity +%d\n\nYou have %s credits.\n\n[enter] buy hardware\nUse the [ and ] keys to switch Upgrades / Hardware.", g.Name, m.engine.GeneratorCost(m.state, g.ID), g.ComputePerSecond, g.BotCapacity, g.DataCapacity, m.state.Resources.Credits)
+	}
+	if m.selectedUpgrade >= len(m.engine.Catalog.Upgrades) {
+		return "Upgrades", "No upgrades in catalog."
+	}
+	u := m.engine.Catalog.Upgrades[m.selectedUpgrade]
+	state := "AVAILABLE"
+	if hasUpgrade(m.state, u.ID) {
+		state = "INSTALLED"
+	} else if m.state.Resources.Credits < mathx.New(u.Cost) {
+		state = fmt.Sprintf("NEED %d MORE CREDITS", u.Cost-m.state.Resources.Credits.Units())
+	}
+	effect := upgradeEffectText(u.Effects)
+	if effect == "" {
+		effect = u.Description
+	}
+	return u.Name, fmt.Sprintf("UPGRADE\n\n%s\n\n%s\n\nCost    %d credits\nWallet  %s credits\nStatus  %s\n\nEffect\n%s\n\n[enter] purchase selected upgrade\nUse the [ and ] keys to switch Upgrades / Hardware.", u.Name, u.Description, u.Cost, m.state.Resources.Credits, state, effect)
+}
+
+func (m Model) workspaceTargetDetail() (string, string) {
+	if c := m.state.Corp; c != nil {
+		if m.selectedMarket >= len(m.engine.Catalog.CorpMarkets) {
+			return "Markets", "No markets in catalog."
+		}
+		market := m.engine.Catalog.CorpMarkets[m.selectedMarket]
+		state := "LOCKED: secure earlier tiers first"
+		if int64(m.selectedMarket) < c.MarketTier {
+			state = "SECURED"
+		} else if int64(m.selectedMarket) == c.MarketTier {
+			state = "NEXT TIER"
+		}
+		return market.Name, fmt.Sprintf("MARKET EXPANSION\n\n%s\n\nCost           %d capital\nInfluence cost %d\nDemand         +%d%%\nInfluence gain %d\nValuation      +%d\nStatus         %s\n\nYour capital   %s\nYour influence %s\n\n[enter] secure next tier", market.Name, market.CostCapital, market.InfluenceCost, market.DemandBonusBP/100, market.InfluenceGain, market.ValuationGain, state, c.Capital, c.Influence)
+	}
+	if m.selectedTarget >= len(m.engine.Catalog.Targets) {
+		return "Targets", "No targets in catalog."
+	}
+	target := m.engine.Catalog.Targets[m.selectedTarget]
+	intel := targetIntel(m.state, target.ID)
+	route := reachability(targetAvailable(m.state, target))
+	if !targetAvailable(m.state, target) {
+		route += " // requires access from " + target.RequiresTargetID
+	}
+	return target.Name, fmt.Sprintf("%s\n%s\n\nRoute      %s\nIntel      %d%% (%s)\nICE        %s\nReward     %s\nLayers     %d\nAccess     %s\nCooldown   %s\n\nRecon\n%s\n\n[i] recon  [enter] preflight\n\n%s", target.Name, target.Corporation, route, intel, intelConfidence(intel), targetICESummary(target, intel), targetLootSummary(target, intel), len(target.Layers), targetAccessLabel(m.state, target.ID), targetCooldownLabel(m.state, target.ID), targetReconStatus(m.state, target), m.targetsNextHint())
+}
+
+func (m Model) workspaceResearchDetail() (string, string) {
+	if c := m.state.Corp; c != nil {
+		if m.selectedCorpResearch >= len(m.engine.Catalog.CorpResearch) {
+			return "R&D", "No technologies in catalog."
+		}
+		n := m.engine.Catalog.CorpResearch[m.selectedCorpResearch]
+		return n.Name, fmt.Sprintf("CORPORATION R&D\n\n%s\n\n%s\n\nResearch %s/%d\n\n[d] study: 200 capital for 10 research\nTechnologies complete automatically at their threshold.\n\nAutomated R&D also consumes 1 compute per study.\n[5] configure R&D budget and compute reserve", n.Name, n.Description, c.Research, n.Threshold)
+	}
+	if m.selectedResearch >= len(m.engine.Catalog.Research) {
+		return "Research", "No research nodes in catalog."
+	}
+	n := m.engine.Catalog.Research[m.selectedResearch]
+	prerequisites := missingResearchPrerequisites(m.state, n.Prerequisites)
+	if prerequisites == "" {
+		prerequisites = "all satisfied"
+	}
+	state := "AVAILABLE"
+	cost := m.engine.ResearchCost(m.state, n.CostData)
+	if hasResearch(m.state, n.ID) {
+		state = "COMPLETE"
+	} else if !researchPrerequisitesMet(m.state, n.Prerequisites) {
+		state = "LOCKED"
+	} else if m.state.Resources.Data < mathx.New(cost) {
+		state = fmt.Sprintf("NEED %d MORE DATA", cost-m.state.Resources.Data.Units())
+	}
+	return n.Name, fmt.Sprintf("RESEARCH\n\n%s\n\n%s\n\nCost          %d data\nYou have      %s data\nPrerequisites %s\nStatus        %s\n\nEffect\n%s\n\n[enter] research selected node", n.Name, n.Description, cost, m.state.Resources.Data, prerequisites, state, researchEffectText(n.Effects))
+}
+
+func (m Model) workspaceLogRows(width int) []string {
+	if len(m.state.EventLog) == 0 {
+		return []string{"No events yet. Actions and operation results appear here."}
+	}
+	var rows []string
+	for _, e := range m.state.EventLog {
+		rows = append(rows, strings.Split(ansi.Wrap(fmt.Sprintf("T+%d %s: %s", e.Tick, e.Type, e.Message), width, ""), "\n")...)
+	}
+	return rows
+}
+
+func cleanWorkspaceBody(body string) string {
+	lines := strings.Split(body, "\n")
+	if len(lines) > 0 && strings.HasPrefix(lines[0], "NETRISE // ") {
+		lines = lines[1:]
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
 func fabricationStatus(s game.State) string {
@@ -85,291 +361,6 @@ func fabricationStatus(s game.State) string {
 	return fmt.Sprintf("%d bot(s), %d tick(s)", s.Fabrication.Quantity, s.Fabrication.RemainingTicks)
 }
 
-func (m Model) workspaceSelectedPanel() string {
-	if m.state.Faction == game.Corporation {
-		if m.state.ActiveBattle != nil {
-			return fmt.Sprintf("INCURSION\n%s\nBOTS %d\nICE %d\nINTEGRITY %d", m.state.ActiveBattle.TargetID, m.state.ActiveBattle.LiveBots, m.state.ActiveBattle.DefenderICE, m.state.ActiveBattle.LayerIntegrity)
-		}
-		return fmt.Sprintf("MARKET\n%s\n\n%s", m.corpMarketSummary(), m.corpAssetDetails())
-	}
-	if m.screen == "targets" || m.screen == "preflight" {
-		return m.workspaceInspector()
-	}
-	if m.screen == "upgrades" && len(m.engine.Catalog.Upgrades) > 0 {
-		return m.workspaceInspector()
-	}
-	return fmt.Sprintf("RUNNER\n%s\n\n%s", m.automationSummary(), m.reconLine())
-}
-
-func (m Model) workspaceLogPanel() string {
-	if len(m.state.EventLog) == 0 {
-		return "No events yet.\n\nActions and simulation events will appear here."
-	}
-	events := recentEvents(m.state.EventLog, 5)
-	var b strings.Builder
-	for _, event := range events {
-		b.WriteString(fmt.Sprintf("T+%d  %-18s %s\n", event.Tick, event.Type, event.Message))
-	}
-	return strings.TrimRight(b.String(), "\n")
-}
-
-func recentEvents(events []game.Event, limit int) []game.Event {
-	if limit <= 0 || len(events) <= limit {
-		return events
-	}
-	return events[len(events)-limit:]
-}
-
-func (m Model) workspaceResourceRail(width int, accent, secondary lipgloss.Style) string {
-	if m.state.Faction == game.Corporation && m.state.Corp != nil {
-		c := m.state.Corp
-		return workspaceBox("NETRISE // CORPORATION", fmt.Sprintf("CAPITAL %s   COMPUTE %s   ICE %d/%d   REP %d%%   EXPOSURE %d%%   TICK %d", c.Capital, c.Compute, c.ICE, c.ICECapacity, c.ReputationBP/100, c.ExposureBP/100, m.state.LogicalTick), width, 3, false, accent)
-	}
-	return workspaceBox("NETRISE // RUNNER", fmt.Sprintf("CREDITS %s   COMPUTE %s (+%d/s)   BOTS %d/%d   DATA %s/%d   HEAT %d%%   TICK %d", m.state.Resources.Credits, m.state.Resources.Compute, m.engine.ComputeRate(m.state), m.state.Resources.Bots, m.state.Resources.BotCapacity, m.state.Resources.Data, m.state.Resources.DataCapacity, m.state.HeatBP/100, m.state.LogicalTick), width, 3, false, accent)
-}
-
-func (m Model) workspaceNavigation() string {
-	items := m.workspaceNavEntries()
-	var b strings.Builder
-	for i, item := range items {
-		marker := "  "
-		if i == m.navIndex {
-			marker = "> "
-		}
-		b.WriteString(marker + item.label + "\n")
-	}
-	b.WriteString("\n")
-	b.WriteString("h  Progression guide\n")
-	b.WriteString("l  Event archive\n")
-	b.WriteString("?  Help\n")
-	return b.String()
-}
-
-type workspaceNavEntry struct{ screen, label string }
-
-func (m Model) workspaceNavEntries() []workspaceNavEntry {
-	if m.state.Faction == game.Corporation {
-		return []workspaceNavEntry{{"overview", "Overview"}, {"corp-report", "Portfolio"}, {"battle", "Security"}, {"research", "Research"}, {"corp-report", "Markets"}, {"automation", "Policies"}, {"archive", "Archive"}}
-	}
-	return []workspaceNavEntry{{"overview", "Overview"}, {"targets", "Operations"}, {"targets", "Targets"}, {"upgrades", "Upgrades"}, {"research", "Research"}, {"automation", "Automation"}, {"archive", "Archive"}}
-}
-
-func (m *Model) navigateWorkspace(key string) {
-	items := m.workspaceNavEntries()
-	if len(items) == 0 {
-		return
-	}
-	switch key {
-	case "up":
-		m.navIndex = (m.navIndex + len(items) - 1) % len(items)
-	case "down":
-		m.navIndex = (m.navIndex + 1) % len(items)
-	case "enter":
-		m.screen = items[m.navIndex].screen
-		return
-	case "1", "2", "3", "4", "5", "6":
-		index := int(key[0] - '1')
-		if index >= len(items) {
-			return
-		}
-		m.navIndex = index
-		m.screen = items[index].screen
-	default:
-		return
-	}
-	// Navigation movement previews the selected destination, matching the
-	// focused-list behavior of lazygit and lazydocker.
-	m.screen = items[m.navIndex].screen
-	if items[m.navIndex].label == "Operations" || items[m.navIndex].label == "Targets" {
-		m.screen = "targets"
-	}
-	if items[m.navIndex].label == "Security" {
-		m.screen = "corp-report"
-	}
-}
-func (m Model) workspaceTitle() string {
-	switch m.screen {
-	case "overview":
-		return "OVERVIEW"
-	case "targets", "preflight", "battle", "result":
-		return "OPERATIONS"
-	case "upgrades":
-		return "UPGRADES"
-	case "research":
-		return "RESEARCH"
-	case "automation":
-		return "AUTOMATION"
-	case "corp-report":
-		return "CORPORATION REPORT"
-	case "archive":
-		return "EVENT ARCHIVE"
-	case "help":
-		return "HELP"
-	case "tutorial":
-		return "PROGRESSION GUIDE"
-	default:
-		return strings.ToUpper(m.screen)
-	}
-}
-
-func (m Model) workspaceMainBody() string {
-	var body string
-	switch m.screen {
-	case "overview":
-		if m.state.Faction == game.Corporation {
-			body = m.workspaceCorpOverview()
-			break
-		}
-		body = m.workspaceRunnerOverview()
-	case "targets":
-		body = m.targetsView()
-	case "preflight":
-		body = m.preflightView()
-	case "battle":
-		body = m.battleView()
-	case "result":
-		body = m.resultView()
-	case "upgrades":
-		body = m.upgradesView()
-	case "research":
-		body = m.researchView()
-	case "automation":
-		if m.state.Faction == game.Corporation {
-			body = m.corpMaintenanceView()
-			break
-		}
-		body = m.automationView()
-	case "corp-report":
-		body = m.corpReportView()
-	case "archive":
-		body = m.archiveView()
-	case "help":
-		body = m.helpView()
-	case "tutorial":
-		body = m.tutorialView()
-	case "prestige":
-		body = m.prestigeView()
-	case "restructure":
-		body = m.restructureView()
-	default:
-		body = "No view selected.\n\nUse the navigation panel to choose a view."
-	}
-	return cleanWorkspaceBody(body)
-}
-
-func cleanWorkspaceBody(body string) string {
-	lines := strings.Split(body, "\n")
-	if len(lines) > 0 && strings.HasPrefix(lines[0], "NETRISE // ") {
-		lines = lines[1:]
-		if len(lines) > 0 && lines[0] == "" {
-			lines = lines[1:]
-		}
-	}
-	return strings.Join(lines, "\n")
-}
-
-func (m Model) workspaceRunnerOverview() string {
-	return fmt.Sprintf("ECONOMY\n\nCREDITS       %s\nCOMPUTE       %s (+%d/s)\nBOTS          %d / %d\nDATA          %s / %d\nHEAT          %d%%\n\nOPERATIONS\n%s\n\nPROGRESSION\n%s", m.state.Resources.Credits, m.state.Resources.Compute, m.engine.ComputeRate(m.state), m.state.Resources.Bots, m.state.Resources.BotCapacity, m.state.Resources.Data, m.state.Resources.DataCapacity, m.state.HeatBP/100, m.reconLine()+"\n"+m.automationSummary(), m.progressionSummary())
-}
-
-func (m Model) workspaceCorpOverview() string {
-	return fmt.Sprintf("PORTFOLIO\n\nCAPITAL       %s\nCAPITAL/TICK  +%d\nCOMPUTE       %s\nICE           %d / %d\nREPUTATION    %d%%\nEXPOSURE      %d%%\n\nASSETS\n%s\n\nPROGRESSION\n%s", m.state.Corp.Capital, m.engine.CorporationGrossRate(m.state), m.state.Corp.Compute, m.state.Corp.ICE, m.state.Corp.ICECapacity, m.state.Corp.ReputationBP/100, m.state.Corp.ExposureBP/100, m.corpAssetSummary(), m.corpNextHint())
-}
-
-func (m Model) workspaceInspector() string {
-	if m.state.Faction == game.Corporation {
-		if m.state.ActiveBattle != nil {
-			return fmt.Sprintf("ACTIVE INCURSION\n\nTARGET: %s\nBOTS: %d\nICE: %d\nINTEGRITY: %d\n\n[e] deploy reserve ICE\n[x] isolate asset\n\nThe next decision is shown in the action bar.", m.state.ActiveBattle.TargetID, m.state.ActiveBattle.LiveBots, m.state.ActiveBattle.DefenderICE, m.state.ActiveBattle.LayerIntegrity)
-		}
-		return fmt.Sprintf("CORPORATE STATUS\n\n%s\n\nNEXT MARKET\n%s\n\nMAINTENANCE\n%s", m.corpAssetDetails(), m.corpMarketSummary(), m.corpMaintenanceSummary())
-	}
-	if m.state.ActiveBattle != nil {
-		return fmt.Sprintf("ACTIVE BREACH\n\nTARGET: %s\nLAYER: %d\nBOTS: %d\nICE: %d\nTRACE: %d%%\n\n[space] pause\n[1/2/4] speed\n[r] reinforce\n[w] withdraw", m.state.ActiveBattle.TargetID, m.state.ActiveBattle.LayerIndex+1, m.state.ActiveBattle.LiveBots, m.state.ActiveBattle.DefenderICE, m.state.ActiveBattle.TraceBP/100)
-	}
-	if m.screen == "targets" || m.screen == "preflight" {
-		if len(m.engine.Catalog.Targets) == 0 {
-			return "TARGET INSPECTOR\n\nNo targets in catalog."
-		}
-		t := m.engine.Catalog.Targets[m.selectedTarget]
-		intel := targetIntel(m.state, t.ID)
-		return fmt.Sprintf("TARGET INSPECTOR\n\n%s\n%s\n\nINTEL: %d%% (%s)\nICE: %s\nLOOT: %s\nACCESS: %s\nCOOLDOWN: %s\n\n[i] recon\n[enter] preflight", t.Name, t.Corporation, intel, intelConfidence(intel), targetICESummary(t, intel), targetLootSummary(t, intel), targetAccessLabel(m.state, t.ID), targetCooldownLabel(m.state, t.ID))
-	}
-	if m.screen == "upgrades" && len(m.engine.Catalog.Upgrades) > 0 {
-		u := m.engine.Catalog.Upgrades[m.selectedUpgrade]
-		effect := upgradeEffectText(u.Effects)
-		if effect == "" {
-			effect = "No numeric modifier; unlocks a new operation."
-		}
-		state := "AVAILABLE"
-		if hasUpgrade(m.state, u.ID) {
-			state = "INSTALLED"
-		} else if m.state.Resources.Credits < mathx.New(u.Cost) {
-			state = fmt.Sprintf("NEED %d CR", u.Cost)
-		}
-		return fmt.Sprintf("UPGRADE INSPECTOR\n\n%s\n%s\n\nCOST: %d credits\nSTATUS: %s\nEFFECT: %s\n\n[enter] purchase\n[up/down] select", u.Name, u.Description, u.Cost, state, effect)
-	}
-	if m.screen == "research" && len(m.engine.Catalog.Research) > 0 {
-		n := m.engine.Catalog.Research[0]
-		if id := m.selectedResearchIDForDisplay(); id != "" {
-			for _, candidate := range m.engine.Catalog.Research {
-				if candidate.ID == id {
-					n = candidate
-					break
-				}
-			}
-		}
-		return fmt.Sprintf("RESEARCH INSPECTOR\n\n%s\n%s\n\nCOST: %d data\nPREREQUISITES: %s\nEFFECT: %s\n\n[enter] buy available node", n.Name, n.Description, m.engine.ResearchCost(m.state, n.CostData), strings.Join(n.Prerequisites, ", "), researchEffectText(n.Effects))
-	}
-	return fmt.Sprintf("RUNNER STATUS\n\n%s\n\nNEXT\n%s\n\nUse the navigation panel to keep the overview visible while inspecting an operation.", m.automationSummary(), m.nextHint())
-}
-
-func (m Model) workspaceActions() string {
-	if m.state.ActiveBattle != nil {
-		if m.state.Faction == game.Corporation {
-			return "[e] deploy ICE   [x] isolate asset   [q] quit"
-		}
-		return "[space] pause   [1/2/4] speed   [r] reinforce once   [w] withdraw   [q] quit"
-	}
-	if m.state.Faction == game.Corporation {
-		return "[b] hosting   [s] security   [a] archive   [i] ICE   [d] R&D   [m] market   [A] policy   [q] quit"
-	}
-	return "[c] contract   [b] rig   [u] compiler   [f] bot   [a] breach   [t] targets   [g] upgrades   [q] quit"
-}
-
-func workspaceBox(title, body string, width, height int, focused bool, style lipgloss.Style) string {
-	if width < 18 {
-		width = 18
-	}
-	if height < 3 {
-		height = 3
-	}
-	innerWidth := width - 4
-	innerHeight := height - 2
-	if focused {
-		title = "* " + title
-	}
-	lines := strings.Split(wrapTerminalContent(stripANSI(body), innerWidth), "\n")
-	if len(lines) > innerHeight {
-		lines = lines[:innerHeight]
-	}
-	for len(lines) < innerHeight {
-		lines = append(lines, "")
-	}
-	var b strings.Builder
-	b.WriteString("+-- " + title + " " + strings.Repeat("-", maxInt(0, width-len(title)-6)) + "+\n")
-	for _, line := range lines {
-		if len([]rune(line)) > innerWidth {
-			line = string([]rune(line)[:innerWidth])
-		}
-		b.WriteString("| " + line + strings.Repeat(" ", maxInt(0, innerWidth-len([]rune(line)))) + " |\n")
-	}
-	b.WriteString("+" + strings.Repeat("-", width-2) + "+")
-	return style.Render(b.String())
-}
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
+func (m Model) workspaceHelp() string {
+	return "PANELS\n\n[1] Status  [2] Upgrades/Assets  [3] Targets/Markets\n[4] Research  [5] Automation/Policies  [6] Command log\n[0] Main details\n\nTab / Shift+Tab move focus. Arrow keys or j/k select an item.\nEnter buys the selected item or opens target preflight.\nClick a panel or a list row to focus/select it.\nMouse wheel scrolls the panel under the pointer.\nPgUp/PgDn scroll long details and command log.\n\nRunner: c contract, u compiler, f fabricate, b rig, i recon.\nCorporation: b hosting, s security, a archive, i ICE, d R&D.\n\nIn preflight: +/- commitment, 1/2/3 doctrine, Enter launch.\nIn battle: Space pause, 1/2/4 playback speed in main panel.\nRunner: r reinforce once, w withdraw.\nCorporation: e reserve ICE, x isolate asset.\n\nh progression guide | S accessibility | p prestige | q save and quit\n\nEsc returns to the selected panel."
 }

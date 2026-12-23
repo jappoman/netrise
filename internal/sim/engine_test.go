@@ -13,6 +13,28 @@ import (
 func catalog() content.Catalog {
 	return content.Catalog{SchemaVersion: 1, Generators: []content.Generator{{ID: "rig", Name: "Rig", Cost: 50, ComputePerSecond: 1}}, Upgrades: []content.Upgrade{{ID: "u", Cost: 10}, {ID: "secondhand_compiler", Name: "Compiler", Cost: 75}, {ID: "street_contacts", Name: "Contacts", Cost: 150}}, Research: []content.ResearchNode{{ID: "hardware", Name: "Hardware", CostData: 10}, {ID: "intrusion", Name: "Intrusion", CostData: 20, Prerequisites: []string{"hardware"}}}, Targets: []content.Target{{ID: "target", Name: "Target", Reachable: true, Layers: []content.Layer{{Integrity: 20, ICE: 1, Counter: 0}, {Integrity: 15, ICE: 1, Counter: 0}}, LootCredits: 5, LootData: 2, TimeLimit: 30, ReconCost: 10, ReconTicks: 15, IntelGain: 50}}}
 }
+
+func TestGeneratorCostQuoteMatchesPurchaseWithoutMutatingState(t *testing.T) {
+	e := New(catalog(), 17)
+	s := NewState(17)
+	s.Resources.Credits = mathx.New(100000)
+	for i := 0; i < 10; i++ {
+		before, _ := json.Marshal(s)
+		quote := e.GeneratorCost(s, "rig")
+		after, _ := json.Marshal(s)
+		if string(before) != string(after) {
+			t.Fatal("price quote mutated state")
+		}
+		next, _, err := e.Apply(s, game.Command{Kind: game.BuyGenerator, ID: "rig"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.Resources.Credits-next.Resources.Credits != mathx.New(quote) {
+			t.Fatalf("quote %d differs from charged price", quote)
+		}
+		s = next
+	}
+}
 func TestDeterministicAdvance(t *testing.T) {
 	a := NewState(17)
 	b := NewState(17)

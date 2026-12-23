@@ -65,7 +65,7 @@ func TestPlayerViewFillsTerminalHeightAndShowsWindowActions(t *testing.T) {
 	if lines := strings.Split(strings.TrimSuffix(view, "\n"), "\n"); len(lines) < m.height-1 {
 		t.Fatalf("TUI did not fill terminal height: got %d lines for height %d", len(lines), m.height)
 	}
-	if !strings.Contains(view, "CLICK [key] ACTIONS") {
+	if !strings.Contains(view, "[tab] panels") {
 		t.Fatalf("window did not expose its clickable action strip: %s", view)
 	}
 }
@@ -76,20 +76,21 @@ func TestWideWorkspaceUsesPersistentPanelsAndFocusNavigation(t *testing.T) {
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 32})
 	m = updated.(Model)
 	view := m.View().Content
-	for _, expected := range []string{"[1]-STATUS", "[0]-OVERVIEW", "COMMAND LOG", "CREDITS", "TAB focus", "CLICK [key] ACTIONS"} {
+	for _, expected := range []string{"[1]─Status", "[0]─Overview", "Command log", "Credits", "[tab] panels", "[c] contract"} {
 		if !strings.Contains(view, expected) {
 			t.Fatalf("wide workspace omitted %q: %s", expected, view)
 		}
 	}
 	updated, _ = m.Update(tea.KeyPressMsg(tea.Key{Text: "tab", Code: tea.KeyTab}))
 	m = updated.(Model)
-	if m.focusPanel != focusMain {
-		t.Fatalf("tab did not move focus to main panel: %d", m.focusPanel)
+	if m.focusPanel != panelEconomy {
+		t.Fatalf("tab did not move focus to economy panel: %d", m.focusPanel)
 	}
+	m.focusPanel = panelMain
 	updated, _ = m.Update(tea.KeyPressMsg(tea.Key{Text: "1", Code: '1'}))
 	m = updated.(Model)
-	if m.screen != "overview" {
-		t.Fatalf("navigation key changed screen outside navigation focus: %q", m.screen)
+	if m.focusPanel != panelStatus || m.screen != "overview" {
+		t.Fatalf("panel number did not focus visible status panel: %q", m.screen)
 	}
 }
 
@@ -100,6 +101,9 @@ func TestMouseClickUsesVisibleActionRail(t *testing.T) {
 	m = updated.(Model)
 	lines := strings.Split(m.View().Content, "\n")
 	for y, line := range lines {
+		if y != len(lines)-1 {
+			continue
+		}
 		if x := strings.Index(line, "[c] contract"); x >= 0 {
 			updated, _ = m.Update(tea.MouseClickMsg{X: x + 2, Y: y, Button: tea.MouseLeft})
 			m = updated.(Model)
@@ -120,16 +124,16 @@ func TestUpgradeMenuFitsAtStandardTerminalHeight(t *testing.T) {
 	m := New(sim.NewState(3), sim.New(content.Catalog{SchemaVersion: 1, Upgrades: upgrades}, 3), "")
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	m = updated.(Model)
-	m.screen = "upgrades"
+	m.focusWorkspace(panelEconomy)
 	lines := strings.Split(strings.TrimSuffix(m.View().Content, "\n"), "\n")
-	if len(lines) > 24 || !strings.Contains(m.View().Content, "SHOWING 1-7/14") || !strings.Contains(m.View().Content, "NEXT:") {
+	if len(lines) > 24 || !strings.Contains(m.View().Content, "1 of 14") || !strings.Contains(m.View().Content, "NEXT:") {
 		t.Fatalf("upgrade menu is not usable at 80x24: lines=%d view=%s", len(lines), m.View().Content)
 	}
 	for i := 0; i < 13; i++ {
 		updated, _ = m.Update(tea.KeyPressMsg(tea.Key{Text: "down", Code: tea.KeyDown}))
 		m = updated.(Model)
 	}
-	if !strings.Contains(m.View().Content, "SHOWING 8-14/14") || !strings.Contains(m.View().Content, "> Upgrade 13") {
+	if !strings.Contains(m.View().Content, "14 of 14") || !strings.Contains(m.View().Content, "Upgrade 13") {
 		t.Fatalf("upgrade menu did not scroll with selection: %s", m.View().Content)
 	}
 }
@@ -144,8 +148,8 @@ func TestOverviewActionRailsFitStandardTerminalWidth(t *testing.T) {
 		updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 		view := updated.(Model).View().Content
 		for _, line := range strings.Split(view, "\n") {
-			if len(line) > 80 {
-				t.Fatalf("%s overview line exceeds 80 columns (%d): %q", faction, len(line), line)
+			if lipgloss.Width(line) > 80 {
+				t.Fatalf("%s overview line exceeds 80 columns (%d): %q", faction, lipgloss.Width(line), line)
 			}
 		}
 		if !strings.Contains(view, "[q] quit") || !strings.Contains(view, "NEXT:") {
@@ -200,8 +204,8 @@ func TestPlayerScreensFitStandardTerminalWidth(t *testing.T) {
 				t.Fatalf("screen exceeds 24 rows (%d): %s", len(lines), content)
 			}
 			for _, line := range lines {
-				if len(line) > 80 {
-					t.Fatalf("line exceeds 80 columns (%d): %q", len(line), line)
+				if lipgloss.Width(line) > 80 {
+					t.Fatalf("line exceeds 80 columns (%d): %q", lipgloss.Width(line), line)
 				}
 			}
 		})
@@ -255,8 +259,8 @@ func TestShippedCatalogScreensFitStandardTerminal(t *testing.T) {
 				t.Fatalf("shipped screen exceeds 24 rows (%d): %s", len(lines), m.View().Content)
 			}
 			for _, line := range lines {
-				if len(line) > 80 {
-					t.Fatalf("shipped screen line exceeds 80 columns (%d): %q", len(line), line)
+				if lipgloss.Width(line) > 80 {
+					t.Fatalf("shipped screen line exceeds 80 columns (%d): %q", lipgloss.Width(line), line)
 				}
 			}
 		})

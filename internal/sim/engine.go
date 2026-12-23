@@ -1635,6 +1635,18 @@ func upsertGenerator(s *game.State, id string) {
 	}
 	s.Generators = append(s.Generators, game.Generator{ID: id, Count: 1})
 }
+
+// GeneratorCost quotes the same next-purchase cost used by BuyGenerator.
+// Unknown generator IDs have no quote and return zero.
+func (e *Engine) GeneratorCost(s game.State, id string) int64 {
+	for _, g := range e.Catalog.Generators {
+		if g.ID == id {
+			return generatorCost(g.Cost, generatorCount(s, id))
+		}
+	}
+	return 0
+}
+
 func generatorCost(base, n int64) int64 {
 	cost := base
 	for i := int64(0); i < n; i++ {

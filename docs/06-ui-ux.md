@@ -96,3 +96,53 @@ the `?` help view and must not obscure the simulation by default.
 
 ## Steam host decision record
 Later evaluate embedded terminal host (e.g. a lightweight native window with VT emulator) versus OS terminal launcher. The terminal host must launch local game executable, propagate resize/keyboard input correctly, and not run arbitrary shell instructions. Investigate Steam Overlay, achievements and close behavior on each platform separately. **Do not build host during MVP.**
+
+## Implemented panel rendering (2026-12-23)
+
+The desktop terminal layout now follows the window rendering model inspected
+in lazygit/lazydocker. Both upstream applications are written in Go and use
+gocui. Relevant upstream source inspected at fixed revisions:
+
+- [Lazydocker view setup](https://github.com/jesseduffield/lazydocker/blob/596fd59df6b088bb1e38c5bb08cd4fbf28b3ebfb/pkg/gui/views.go): rounded frame glyphs, separate default text colors, title prefixes and selected-row backgrounds.
+- [Gocui frame and title drawing](https://github.com/jesseduffield/lazydocker/blob/596fd59df6b088bb1e38c5bb08cd4fbf28b3ebfb/vendor/github.com/jesseduffield/gocui/gui.go): content, frame edges, corners and title are distinct drawing passes.
+- [Lazydocker arrangement](https://github.com/jesseduffield/lazydocker/blob/596fd59df6b088bb1e38c5bb08cd4fbf28b3ebfb/pkg/gui/arrangement.go): fixed-size and weighted windows, with the focused panel expanding on shorter terminals.
+- [Lazygit view model](https://github.com/jesseduffield/lazygit/blob/091525175f7755090c19eec8d869d47d72cee5df/pkg/gocui/view.go): independent window bounds, cursor and scroll origin.
+
+NETRISE implements these rendering and interaction patterns in its existing
+Bubble Tea v2/Lip Gloss v2 adapter. No upstream implementation is vendored or
+copied. Framework migration is unnecessary to achieve connected box-drawing
+frames; the previous renderer's ASCII frame assembly and post-layout text
+wrapping were the causes of the visual defects.
+
+`internal/tui/panel.go` defines terminal-cell bounds, frame rendering, title
+and list-footer placement, separate styles for content/borders/selection and
+the bounded compositor. It uses Lip Gloss v2's total outer width/height
+semantics. `workspace.go` allocates rectangles and reserves the final three
+rows for goal, status and actions before sizing panels. `workspace_input.go`
+uses those same rectangles for keyboard focus, row selection and mouse hits.
+Completed frames never pass through the legacy text wrapping renderer.
+
+At 80x24 and above, the persistent panels are:
+
+- `[1]` Status;
+- `[2]` Upgrades/Hardware for Runner or Assets for Corporation;
+- `[3]` Targets or Markets;
+- `[4]` Research or Corporation R&D;
+- `[5]` Automation or Corporation Policies;
+- `[0]` selected details, preflight, playback, results and reference views;
+- `[6]` independently scrollable command log.
+
+`Tab`/`Shift+Tab` cycle focus; digits focus their corresponding frame.
+Arrows or `j/k` move the selected row, and `Enter` acts on that exact item.
+`H` or `[`/`]` switch the Runner economy list between upgrades and hardware.
+`PgUp`/`PgDn` scroll long details or the command log. Mouse clicks and wheel
+events use viewport coordinates, including scrolled lists after a resize.
+During preflight, digits `1/2/3` select doctrines when the main panel is focused;
+during battle, `1/2/4` select playback speed there. The action rail explains
+those local meanings. Below 80x24, the existing compact display is retained.
+
+Unicode rounded borders are the default. `NETRISE_ASCII=1` selects actual
+ASCII frame glyphs rather than substituting question marks into Unicode
+borders. `NO_COLOR=1` removes styling and retains a visible focus/selection
+marker. High contrast supplies a white focus border and a white selected-row
+background. Terminal background colors are inherited from the host.

@@ -24,40 +24,51 @@ type tutorialStep struct {
 }
 
 type Model struct {
-	state            game.State
-	engine           *sim.Engine
-	width, height    int
-	dataDir          string
-	status           string
-	saveCounter      int64
-	screen           string
-	selectedTarget   int
-	selectedUpgrade  int
-	selectedResearch int
-	commitmentPct    int64
-	automationPolicy int
-	automationBudget int64
-	doctrine         game.Doctrine
-	paused           bool
-	playbackSpeed    int64
-	archiveOffset    int
-	focusPanel       int
-	navIndex         int
+	state                game.State
+	engine               *sim.Engine
+	width, height        int
+	dataDir              string
+	status               string
+	saveCounter          int64
+	screen               string
+	selectedTarget       int
+	selectedUpgrade      int
+	selectedResearch     int
+	commitmentPct        int64
+	automationPolicy     int
+	automationBudget     int64
+	doctrine             game.Doctrine
+	paused               bool
+	playbackSpeed        int64
+	archiveOffset        int
+	focusPanel           int
+	detailPanel          int
+	selectedAsset        int
+	selectedMarket       int
+	selectedGenerator    int
+	selectedCorpResearch int
+	hardwareTab          bool
+	mainOffset           int
+	logOffset            int
 }
 
 const (
-	focusNavigation = iota
-	focusMain
-	focusInspector
+	focusNavigation = panelStatus
+	focusMain       = panelMain
+	focusInspector  = panelLog
 )
 
 func New(s game.State, e *sim.Engine, dataDir string) Model {
-	return Model{state: s, engine: e, dataDir: dataDir, screen: "overview", doctrine: game.Balanced, commitmentPct: 75, automationBudget: sim.DefaultAutomationBudget, playbackSpeed: 1}
+	return Model{state: s, engine: e, dataDir: dataDir, screen: "overview", doctrine: game.Balanced, commitmentPct: 75, automationBudget: sim.DefaultAutomationBudget, playbackSpeed: 1, focusPanel: panelStatus, detailPanel: panelStatus}
 }
 func (m Model) Init() tea.Cmd { return tea.Tick(1e9, func(time.Time) tea.Msg { return tickMsg{} }) }
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
 	case tea.MouseMsg:
+		if m.wideWorkspace() {
+			cmd := m.updateWorkspaceMouse(v)
+			return m, cmd
+		}
 		mouse := v.Mouse()
 		if m.screen == "targets" && mouse.Button == tea.MouseLeft {
 			row := (mouse.Y - 2) / 2
@@ -86,6 +97,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.saveNow()
 			return m, tea.Quit
 		}
+		if m.wideWorkspace() {
+			cmd := m.updateWorkspaceKey(v.String())
+			return m, cmd
+		}
 		if m.screen == "help" {
 			if v.String() == "esc" || v.String() == "o" || v.String() == "?" {
 				m.screen = "overview"
@@ -101,7 +116,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return m, nil
 				}
 				m.status = fmt.Sprintf("battle playback resumed at %dx", m.playbackSpeed)
-				return m, m.Init()
+				return m, nil
 			case "1", "2", "4":
 				m.playbackSpeed = int64(v.String()[0] - '0')
 				m.status = fmt.Sprintf("playback speed %dx", m.playbackSpeed)
@@ -118,10 +133,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			} else {
 				m.focusPanel = (m.focusPanel + 2) % 3
 			}
-			return m, nil
-		}
-		if m.wideWorkspace() && m.focusPanel == focusNavigation {
-			m.navigateWorkspace(v.String())
 			return m, nil
 		}
 		if m.screen == "tutorial" {
@@ -401,9 +412,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tickMsg:
 		if m.paused {
-			return m, nil
+			return m, m.Init()
 		}
 		var events []game.Event
+		hadBattle := m.state.ActiveBattle != nil
 		if reducedMotion() && m.state.ActiveBattle != nil {
 			remaining := m.state.ActiveBattle.TimeLimit - m.state.ActiveBattle.ElapsedTicks
 			if remaining < 1 {
@@ -424,11 +436,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if len(events) > 0 {
 			m.status = events[len(events)-1].Message
 		}
-		if m.state.ActiveBattle != nil {
+		if m.state.ActiveBattle != nil && (!m.wideWorkspace() || !hadBattle) {
 			m.screen = "battle"
+			if m.wideWorkspace() {
+				m.focusPanel, m.mainOffset = panelMain, 0
+			}
 		}
-		if m.state.ActiveBattle == nil && m.state.LastBattle != nil && m.screen == "battle" {
+		if m.state.ActiveBattle == nil && m.state.LastBattle != nil && (m.screen == "battle" || (m.wideWorkspace() && hadBattle)) {
 			m.screen = "result"
+			m.playbackSpeed = 1
+			if m.wideWorkspace() {
+				m.focusPanel, m.mainOffset = panelMain, 0
+			}
 		}
 		m.saveCounter++
 		if m.saveCounter%10 == 0 {
@@ -442,7 +461,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 func (m Model) View() tea.View {
 	if m.wideWorkspace() {
-		return m.terminalView(m.workspaceView())
+		return m.workspaceTerminalView()
 	}
 	if m.screen == "battle" {
 		if m.compact() {
@@ -1954,6 +1973,10 @@ func (m *Model) applyCommand(command game.Command) {
 		m.screen = "battle"
 	} else if hadBattle && m.state.LastBattle != nil {
 		m.screen = "result"
+		m.paused, m.playbackSpeed = false, 1
+	}
+	if m.wideWorkspace() && ((m.state.ActiveBattle != nil && !hadBattle) || (hadBattle && m.state.ActiveBattle == nil)) {
+		m.focusPanel, m.mainOffset = panelMain, 0
 	}
 	m.saveNow()
 }

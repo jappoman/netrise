@@ -515,3 +515,14 @@ The headless balance report now reuses the production combat engine for a
 deterministic target/doctrine/commitment matrix, emitting outcomes, duration,
 attrition and heat per commitment for local catalog iteration. Reports label
 each row with both the in-game percentage preset and absolute bot count.
+
+The panel renderer now uses rounded Unicode frames, independent content/border/
+selection styles and terminal-cell rectangles for composition and mouse hits.
+Five persistent side windows, a detail window and a command log fit at 80x24
+and above, with all three guidance rows reserved before sizing the panels.
+Focus, list cursors, detail scroll and log scroll are independent; purchases
+operate on the exact selected item. Hardware prices are quoted by the shared
+engine rather than duplicating scaling arithmetic in the TUI. A single heartbeat
+continues while paused without advancing the simulation or creating a second
+timer chain on resume. See `docs/06-ui-ux.md` for the upstream source references
+and the rendering decision record.

@@ -80,10 +80,26 @@ NETRISE_ASCII=1
 At 80×24, confirm the action rail, current objective, unavailable-action
 reason and `NEXT:` hint remain visible. Open Upgrades and move through the
 full list with `[up/down]`; the visible window should scroll without hiding
-the action rail. Confirm the full overview action rail wraps onto a second
-line rather than clipping keys on the right. At a smaller size, confirm the
-long Target, Settings and Help lines wrap cleanly, the compact view remains
-usable, and quitting still writes a valid save.
+the action rail. Confirm the last row retains the focused panel's controls,
+panel navigation, help and quit keys. At a smaller size, confirm the long
+Target, Settings and Help lines wrap cleanly, the compact view remains usable,
+and quitting still writes a valid save.
+
+For the persistent panel layout, repeat at 80x24, 120x32 and a maximized
+terminal without changing the terminal's reported size with `stty`:
+
+- Verify all four corners and both vertical edges remain connected, including
+  after a resize. The goal, status and action rows must remain visible.
+- Use `2`, select the compiler and confirm the full row has a selection
+  background while the active frame alone changes border color.
+- Click a different visible row after scrolling and resizing; its details
+  and purchase must match that exact row.
+- Use `[`/`]` for the hardware tab, `3` for targets, `4` for research,
+  `5` for budgets and `6` for the command log. Use `Tab` and `Shift+Tab`
+  to confirm focus movement independently of item selection.
+- Confirm buying locked research reports its prerequisite and does not buy
+  a different available node. Opening preflight must not launch an attack.
+- Finish a battle, inspect Result and use `q` to save and restore the terminal.
 
 ## Feedback to record
 
