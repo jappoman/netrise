@@ -76,7 +76,7 @@ func TestWideWorkspaceUsesPersistentPanelsAndFocusNavigation(t *testing.T) {
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 32})
 	m = updated.(Model)
 	view := m.View().Content
-	for _, expected := range []string{"NAVIGATION", "OVERVIEW", "INSPECTOR", "CREDITS", "TAB focus", "CLICK [key] ACTIONS"} {
+	for _, expected := range []string{"[1]-STATUS", "[0]-OVERVIEW", "COMMAND LOG", "CREDITS", "TAB focus", "CLICK [key] ACTIONS"} {
 		if !strings.Contains(view, expected) {
 			t.Fatalf("wide workspace omitted %q: %s", expected, view)
 		}

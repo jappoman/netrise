@@ -25,22 +25,34 @@ func (m Model) workspaceView() string {
 	}
 
 	accent, secondary, warning, muted := tuiTheme()
-	leftWidth := 19
-	rightWidth := 29
-	centerWidth := width - leftWidth - rightWidth - 4
-	if centerWidth < 42 {
-		centerWidth = 42
+	leftWidth := width / 3
+	if leftWidth < 34 {
+		leftWidth = 34
 	}
-	contentHeight := height - 6
-	if contentHeight < 12 {
-		contentHeight = 12
+	rightWidth := width - leftWidth - 1
+	contentHeight := height - 3
+	if contentHeight < 18 {
+		contentHeight = 18
+	}
+	logHeight := 7
+	mainHeight := contentHeight - logHeight
+	if mainHeight < 10 {
+		mainHeight = 10
 	}
 
-	resource := m.workspaceResourceRail(width, accent, secondary)
-	navigation := workspaceBox("NAVIGATION", m.workspaceNavigation(), leftWidth, contentHeight, m.focusPanel == focusNavigation, secondary)
-	main := workspaceBox(m.workspaceTitle(), m.workspaceMainBody(), centerWidth, contentHeight, m.focusPanel == focusMain, accent)
-	inspector := workspaceBox("INSPECTOR", m.workspaceInspector(), rightWidth, contentHeight, m.focusPanel == focusInspector, secondary)
-	columns := lipgloss.JoinHorizontal(lipgloss.Top, navigation, main, inspector)
+	leftTop := (mainHeight * 42) / 100
+	leftMiddle := (mainHeight * 38) / 100
+	leftBottom := mainHeight - leftTop - leftMiddle
+	left := lipgloss.JoinVertical(lipgloss.Left,
+		workspaceBox("[1]-STATUS", m.workspaceStatusPanel(), leftWidth, leftTop, m.focusPanel == focusNavigation, secondary),
+		workspaceBox("[2]-QUEUE", m.workspaceQueuePanel(), leftWidth, leftMiddle, false, secondary),
+		workspaceBox("[3]-SELECTED", m.workspaceSelectedPanel(), leftWidth, leftBottom, false, secondary),
+	)
+	right := lipgloss.JoinVertical(lipgloss.Left,
+		workspaceBox("[0]-"+m.workspaceTitle(), m.workspaceMainBody(), rightWidth, mainHeight, m.focusPanel == focusMain, accent),
+		workspaceBox("COMMAND LOG", m.workspaceLogPanel(), rightWidth, logHeight, m.focusPanel == focusInspector, secondary),
+	)
+	columns := lipgloss.JoinHorizontal(lipgloss.Top, left, " ", right)
 
 	status := m.status
 	if status == "" {
@@ -48,7 +60,64 @@ func (m Model) workspaceView() string {
 	}
 	actions := m.workspaceActions()
 	footer := warning.Render("NEXT: ") + muted.Render(m.nextHint()) + "\n" + muted.Render(status) + "\n" + tuiRail("CLICK [key] ACTIONS   TAB focus   1 overview   2 operations   3 upgrades   4 research   5 automation   6 archive   ? help   q quit\n"+actions, width)
-	return resource + "\n" + columns + "\n" + footer
+	return columns + "\n" + footer
+}
+
+func (m Model) workspaceStatusPanel() string {
+	if m.state.Faction == game.Corporation && m.state.Corp != nil {
+		c := m.state.Corp
+		return fmt.Sprintf("CAPITAL   %s\nRATE      +%d/tick\nCOMPUTE   %s\nICE       %d/%d\nRESEARCH  %s\nREP       %d%%\nEXPOSURE  %d%%\n\nNEXT\n%s", c.Capital, m.engine.CorporationGrossRate(m.state), c.Compute, c.ICE, c.ICECapacity, c.Research, c.ReputationBP/100, c.ExposureBP/100, m.corpNextHint())
+	}
+	return fmt.Sprintf("CREDITS   %s\nRATE      +%d/s compute\nCOMPUTE   %s\nBOTS      %d/%d\nDATA      %s/%d\nHEAT      %d%%\n\nNEXT\n%s", m.state.Resources.Credits, m.engine.ComputeRate(m.state), m.state.Resources.Compute, m.state.Resources.Bots, m.state.Resources.BotCapacity, m.state.Resources.Data, m.state.Resources.DataCapacity, m.state.HeatBP/100, m.nextHint())
+}
+
+func (m Model) workspaceQueuePanel() string {
+	if m.state.Faction == game.Corporation {
+		return fmt.Sprintf("ASSETS\n%s\n\n%s\n%s", m.corpAssetSummary(), m.corpMaintenanceSummary(), m.corpIncursionSummary())
+	}
+	return fmt.Sprintf("RECON\n%s\n\nFABRICATION\n%s\n\nAUTOMATION\n%s", m.reconLine(), fabricationStatus(m.state), m.automationSummary())
+}
+
+func fabricationStatus(s game.State) string {
+	if s.Fabrication == nil {
+		return "idle"
+	}
+	return fmt.Sprintf("%d bot(s), %d tick(s)", s.Fabrication.Quantity, s.Fabrication.RemainingTicks)
+}
+
+func (m Model) workspaceSelectedPanel() string {
+	if m.state.Faction == game.Corporation {
+		if m.state.ActiveBattle != nil {
+			return fmt.Sprintf("INCURSION\n%s\nBOTS %d\nICE %d\nINTEGRITY %d", m.state.ActiveBattle.TargetID, m.state.ActiveBattle.LiveBots, m.state.ActiveBattle.DefenderICE, m.state.ActiveBattle.LayerIntegrity)
+		}
+		return fmt.Sprintf("MARKET\n%s\n\n%s", m.corpMarketSummary(), m.corpAssetDetails())
+	}
+	if m.screen == "targets" || m.screen == "preflight" {
+		return m.workspaceInspector()
+	}
+	if m.screen == "upgrades" && len(m.engine.Catalog.Upgrades) > 0 {
+		return m.workspaceInspector()
+	}
+	return fmt.Sprintf("RUNNER\n%s\n\n%s", m.automationSummary(), m.reconLine())
+}
+
+func (m Model) workspaceLogPanel() string {
+	if len(m.state.EventLog) == 0 {
+		return "No events yet.\n\nActions and simulation events will appear here."
+	}
+	events := recentEvents(m.state.EventLog, 5)
+	var b strings.Builder
+	for _, event := range events {
+		b.WriteString(fmt.Sprintf("T+%d  %-18s %s\n", event.Tick, event.Type, event.Message))
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func recentEvents(events []game.Event, limit int) []game.Event {
+	if limit <= 0 || len(events) <= limit {
+		return events
+	}
+	return events[len(events)-limit:]
 }
 
 func (m Model) workspaceResourceRail(width int, accent, secondary lipgloss.Style) string {
